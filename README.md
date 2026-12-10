@@ -8,7 +8,7 @@ Run it once, first thing after creating your virtual server.
 
 __Written for Ubuntu 26.04 LTS. Other releases, including 24.04, are refused.__
 
-> Status: the script and its tests are complete, but it has not yet been validated end to end on a fresh Ubuntu 26.04 server. Try it on a disposable server first.
+> Status: validated on a fresh Ubuntu 26.04 VM, with a self-hosted [Headscale](https://github.com/juanfont/headscale) server in place of Tailscale's: install, the account boundaries, resource limits, rootless Docker, network exposure, Tailscale SSH, herdr over Tailscale SSH and reboots all behaved as described here. Not yet checked against Tailscale's own service and herdr's desktop and phone apps. Try it on a disposable server first.
 
 ## How it works
 
@@ -147,7 +147,9 @@ hc machine add agent@<server-name> --name agents
 
 It asks before copying `hc` to the server. You can also install it yourself: log in as `agent` and run `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`. The desktop app's add-machine dialog takes the same target. On the phone, keep the Tailscale app connected and add the machine as `agent@<server-name>`.
 
-herdr's server keeps running when you disconnect, so agents keep working. A reboot stops it; the next connection starts it again, and agents that support it resume their sessions.
+herdr's server runs as a systemd user service of `agent`, within its resource limits, and keeps running when you disconnect, so agents keep working. A reboot stops it; the next connection starts it again, and agents that support it resume their sessions.
+
+herdr terminals have the full user session environment. A plain `ssh agent@<server-name>` shell, which Tailscale SSH starts through `su`, lacks `XDG_RUNTIME_DIR`, so `systemctl --user` fails there until you run `export XDG_RUNTIME_DIR=/run/user/$(id -u)`. Docker works in both.
 
 ### Install Claude Code and Codex as `agent`
 
