@@ -1,4 +1,6 @@
-# secure-ubuntu-server
+# secure-ubuntu-agent-server
+
+> A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code and Codex) managed by [herdr](https://herdr.dev). Work in progress: until the agent setup lands, the rest of this README describes upstream's script unchanged. `harden.sh` is kept identical to upstream so its fixes merge cleanly.
 
 One-liner security hardening for fresh Ubuntu servers.
 
@@ -124,4 +126,4 @@ Runs shellcheck (if installed), syntax checks and regression tests as a regular 
 
 ## Credits
 
-_Forked from [shiroyasha/secure-server](https://github.com/shiroyasha/secure-server) and is now maintained separately._
+_This repository is a fork of [kkomelin/secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server), which was forked from [shiroyasha/secure-server](https://github.com/shiroyasha/secure-server) and is now maintained separately._
