@@ -1,28 +1,73 @@
 # secure-ubuntu-agent-server
 
-> A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code and Codex) managed by [herdr](https://herdr.dev). Work in progress: until the agent setup lands, the rest of this README describes upstream's script unchanged. `harden.sh` is kept identical to upstream so its fixes merge cleanly.
+> A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code and Codex) managed by [herdr](https://herdr.dev). `harden.sh` is kept identical to upstream so its fixes merge cleanly; the agent setup lives in `setup-agent-server.sh`.
 
-One-liner security hardening for fresh Ubuntu servers.
+One run turns a fresh Ubuntu server into a place where coding agents can work on their own, reachable from herdr's desktop and phone apps over [Tailscale](https://tailscale.com), without giving the agents control of the server.
 
-Run this script once, first thing after creating your virtual server.
+Run it once, first thing after creating your virtual server.
 
 __Written for Ubuntu 26.04 LTS. Other releases, including 24.04, are refused.__
 
+> Status: the script and its tests are complete, but it has not yet been validated end to end on a fresh Ubuntu 26.04 server. Try it on a disposable server first.
+
+## How it works
+
+herdr runs every agent with the full access of the account it connects as; it is not a sandbox. So the server has two accounts, and the unprivileged one is the sandbox:
+
+| Account | Used for | Can | Reached through |
+| --- | --- | --- | --- |
+| `app` | maintenance | everything (passwordless sudo) | `sshd` on your SSH port, with your GitHub SSH keys |
+| `agent` | herdr, Claude Code, Codex, dev servers | only its own files, within resource limits | Tailscale SSH on the tailnet, no key needed |
+
+- `agent` has no sudo, no access to Docker's root daemon, no SSH keys, and a home folder other users can't open. It can't read `app`'s files. Memory, CPU and process count for everything it runs are capped, so a runaway agent can't take the server down.
+- `agent` gets [rootless Docker](https://docs.docker.com/engine/security/rootless/) for databases, Redis and headless browsers. Container root maps to `agent`, not to root. The rootful Docker daemon and containerd are disabled.
+- Nothing is public except your SSH port. herdr, agents and web app previews are reached over your tailnet, and the tailnet policy decides what your devices can reach: Tailscale SSH as `agent` (port 22), `sshd` for `app` (your SSH port) and previews (3000-3999). The server can't open connections to your other devices.
+
 ## What it does
 
-- Check your input and download your SSH public keys from GitHub before changing anything
-- Upgrade system packages non-interactively, preserving existing config files
-- Create a non-root `app` user with passwordless sudo and install your GitHub SSH keys for it
-- Install Docker and Docker Compose, add `app` to the Docker group
-- Harden SSH (custom port, key login only; no root, password, keyboard-interactive or empty-password login), checking the settings before applying them
-- Configure UFW firewall (SSH port, HTTP, HTTPS; other incoming traffic is denied)
-- Install and configure fail2ban against brute-force attacks, reading the systemd journal
-- Secure shared memory (`/dev/shm` without exec, suid or device files), unless `/etc/fstab` already defines it, in which case the entry is left alone with a warning
-- Leave the reboot to you
+`setup-agent-server.sh` checks everything it can before changing anything, then:
+
+- Runs [`harden.sh`](harden.sh) unchanged: package upgrade, the `app` user with your GitHub SSH keys, SSH on your port with key login only, UFW, Fail2ban, Docker, shared memory hardening. See [upstream](https://github.com/kkomelin/secure-ubuntu-server) for details.
+- Installs Tailscale from its package repository and joins your tailnet with Tailscale SSH, using a one-time tagged auth key. If the server comes up without a tag, it is logged out again and the script stops: an untagged server would match Tailscale's default SSH rule, which lets its owner log in as any user, root included.
+- Creates the `agent` user and caps its user slice: `MemoryMax=85%`, `CPUQuota` of 90% of all cores, `TasksMax=8192`. It checks in the kernel's cgroup files that the limits are in force.
+- Disables the rootful Docker daemon and containerd, and sets up rootless Docker for `agent`.
+- Removes the public HTTP and HTTPS openings that `harden.sh` adds.
+- Checks, as `agent`, that it can't use sudo, reach a Docker socket, read `app`'s home, sudoers or backups, or change Tailscale settings.
+- Leaves the reboot to you.
+
+## Before you start: Tailscale
+
+The free Personal plan is enough.
+
+1. Create a [Tailscale account](https://login.tailscale.com/start) and install Tailscale on your laptop and phone, signed in to that account.
+2. In the admin console, open **Access controls** and replace the policy with this one. Replace `20202` with the SSH port you will use.
+
+   ```jsonc
+   {
+     "tagOwners": {
+       "tag:agent-server": ["autogroup:admin"]
+     },
+     "grants": [
+       // Your own devices keep reaching each other.
+       { "src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"] },
+       // Your devices reach the agent server only on Tailscale SSH, sshd and previews.
+       { "src": ["autogroup:member"], "dst": ["tag:agent-server"], "ip": ["tcp:22", "tcp:20202", "tcp:3000-3999"] }
+       // No grant has tag:agent-server as its source, so the server can't connect to your devices.
+     ],
+     "ssh": [
+       // Tailscale SSH lands only in the sandboxed agent account, never in app or root.
+       { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:agent-server"], "users": ["agent"] }
+     ]
+   }
+   ```
+
+   This replaces the default policy, which allows every device to reach every other one on every port. If you share the tailnet with other people or already have a policy, merge these rules into it instead, and make sure no other rule gives broader access to `tag:agent-server`: rules add up, so a broader one would still apply.
+3. Optional, for HTTPS previews: in **DNS**, keep MagicDNS on and enable **HTTPS Certificates**.
+4. In **Settings > Keys**, generate an auth key: not reusable, with the tag `tag:agent-server`. Keep it at hand; it is needed once.
 
 ## Usage
 
-> Your GitHub account must have at least one [SSH key](https://github.com/settings/keys) added. The script checks your input and keys first and exits before making any change if something is wrong.
+> Your GitHub account must have at least one [SSH key](https://github.com/settings/keys) added; `harden.sh` installs those keys for `app`.
 
 ### 1. SSH into your fresh server as root
 
@@ -30,99 +75,199 @@ __Written for Ubuntu 26.04 LTS. Other releases, including 24.04, are refused.__
 ssh root@your-server-ip
 ```
 
-### 2. Optionally set environment variables
+### 2. Download a revision you have reviewed
+
+The setup script runs `harden.sh` from the same folder, so download the whole repository at one revision:
+
+```bash
+REV=main  # better: a commit SHA you have reviewed
+curl -fsSL -o agent-server.tar.gz "https://github.com/kometolabs/secure-ubuntu-agent-server/archive/${REV}.tar.gz"
+mkdir agent-server && tar -xzf agent-server.tar.gz -C agent-server --strip-components=1
+cd agent-server
+less setup-agent-server.sh harden.sh
+```
+
+There is no `curl | bash` one-liner, because the script needs `harden.sh` next to it.
+
+### 3. Optionally set environment variables
 
 ```bash
 export GITHUB_USERNAME=your_username
 export SSH_PORT=20202
 ```
 
-If not set, the script will prompt for each interactively. `SSH_PORT` defaults to `20202` and can't be 80 or 443, which stay open for HTTP and HTTPS.
+The script asks for anything that isn't set. It asks for the Tailscale auth key without showing it; don't put the key on a command line, where it would land in your shell history. `SSH_PORT` defaults to `20202` and can't be 22, which Tailscale SSH takes on the tailnet, or 80 and 443.
 
-### 3. Run the hardening script
+Optional settings:
 
-The safest way is to download a revision you have reviewed, then run it:
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TS_HOSTNAME` | the server's hostname | The server's MagicDNS name, `<server-name>` below |
+| `AGENT_MEMORY_MAX` | `85%` | Memory for everything `agent` runs: a share of RAM, bytes such as `6G`, or `infinity` |
+| `AGENT_CPU_QUOTA` | 90% of all cores | CPU time as a percentage of one core, so `200%` is two cores |
+| `AGENT_TASKS_MAX` | `8192` | Processes and threads, or `infinity` |
 
-```bash
-REV=v2.0.0  # a release tag or commit SHA you have reviewed
-curl -fsSL -o harden.sh "https://raw.githubusercontent.com/kkomelin/secure-ubuntu-server/${REV}/harden.sh"
-less harden.sh
-bash harden.sh
-```
-
-Or use the one-liner:
+### 4. Run the setup script
 
 ```bash
-curl -fsSL "https://raw.githubusercontent.com/kkomelin/secure-ubuntu-server/main/harden.sh?$(date +%s)" | bash
+bash setup-agent-server.sh
 ```
 
-The script body runs only after it has been downloaded completely, so a broken connection can't run half of it.
+It prints `harden.sh`'s summary in the middle and its own at the end, with the server's MagicDNS name.
 
-### 4. Check your new login before closing the root session
+### 5. Check your logins before closing the root session
 
-__Keep the root session open.__ Restarting SSH doesn't close it, so if something is wrong you can still fix it from there. In a new terminal, check:
+__Keep the root session open.__ From your laptop, with Tailscale connected, check all three logins. The first time, each asks you to accept the host key.
 
 ```bash
-ssh -p 20202 app@your-server-ip
-sudo -n true && echo "sudo works"
+ssh -p 20202 app@your-server-ip          # admin, over the internet
+ssh -p 20202 app@<server-name>           # admin, over the tailnet
+ssh agent@<server-name>                  # agent, through Tailscale SSH
 ```
 
-If the login fails, check that your SSH client has one of the keys from your GitHub account and that your provider's firewall allows the new port. If you have already lost the session, use your provider's web console or rebuild the server.
+As `app`, `sudo -n true && echo "sudo works"` should print `sudo works`. As `agent`, `sudo -n true` should fail. If a login fails, check the tailnet policy and that your provider's firewall allows the SSH port. If you have lost the root session, use your provider's web console.
 
-### 5. Reboot when convenient
-
-The script prints whether package updates need a reboot. Reboot after you have confirmed access:
+### 6. Reboot when convenient
 
 ```bash
 sudo reboot
 ```
 
+After the reboot, `agent`'s rootless Docker starts on its own.
+
+## Set up herdr and the agents
+
+### Add the server to herdr
+
+herdr's apps reach the server through `hc` (herdr-core) on the server, running as `agent`. From your laptop, with herdr installed:
+
+```bash
+hc machine add agent@<server-name> --name agents
+```
+
+It asks before copying `hc` to the server. You can also install it yourself: log in as `agent` and run `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`. The desktop app's add-machine dialog takes the same target. On the phone, keep the Tailscale app connected and add the machine as `agent@<server-name>`.
+
+herdr's server keeps running when you disconnect, so agents keep working. A reboot stops it; the next connection starts it again, and agents that support it resume their sessions.
+
+### Install Claude Code and Codex as `agent`
+
+In a terminal on the server as `agent`, for example a herdr terminal:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+Both install into `agent`'s home without sudo. Log in once:
+
+- Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back.
+- Codex: run `codex login --device-auth` and follow the device code flow.
+
+Their tokens stay in `agent`'s home. Run agents directly in herdr terminals, not inside tmux, so herdr can see their status.
+
+### Credentials
+
+Every agent can read everything in `agent`'s home, so give the account only what you would hand to an agent:
+
+- Use narrow, short-lived tokens: for example a GitHub fine-grained token limited to the repositories the agents work on, or a deploy key per repository.
+- Never copy `app`'s SSH keys, your personal keys, or cloud administrator credentials into `agent`'s home.
+- Keep a list of what you gave it. To revoke: delete the tokens where they were issued (GitHub settings, cloud console), log the agents out (`/logout` in Claude Code, `codex logout`), and remove the server from the tailnet in the Tailscale admin console if needed.
+
+## Previews of web apps
+
+Agents run dev servers on ports 3000-3999, listening on all interfaces (for example `--host 0.0.0.0 --port 3000`). Open them from your laptop or phone at `http://<server-name>:3000`.
+
+- Common defaults fall outside the range, such as Vite's 5173 and 8080. Tell the agents to pick a port from 3000-3999, for example in your `AGENTS.md` or `CLAUDE.md`, or widen the range in the tailnet policy.
+- Rootless containers publish the same way: `ports: ["3001:80"]` in Compose makes the container reachable at `http://<server-name>:3001`. Their ports are host sockets, so UFW keeps them off the public internet.
+- For HTTPS, which some browser features require, `app` can serve a port on the tailnet: `sudo tailscale serve --bg 3000` makes it available at `https://<server-name>.<your-tailnet>.ts.net`; `sudo tailscale serve reset` stops it. This needs HTTPS certificates enabled in the tailnet. Agents can't run `tailscale serve`: control over Tailscale could also make services public.
+
+## What the sandbox protects, and what it doesn't
+
+Protected:
+
+- The server: `agent` can't become root, use the rootful Docker daemon, or change system files, the firewall or Tailscale.
+- `app`: its keys, files and sudo stay out of `agent`'s reach.
+- The server's resources: memory, CPU and processes are capped for everything `agent` runs, rootless containers included.
+- Exposure: nothing `agent` runs is reachable from the internet, and the server can't connect to your other tailnet devices.
+
+Not protected:
+
+- Everything in `agent`'s home: every agent can read and change all of the code, tokens and agent logins there.
+- Outbound traffic: agents have full internet access, so they can send anything they can read anywhere, and can push or deploy with any token you give them.
+- Your judgement: an agent that follows malicious instructions in a web page, issue or dependency acts with all of `agent`'s access.
+- Your devices: anyone who can use your signed-in laptop or phone can reach `agent`.
+- Kernel bugs: rootless containers rely on user namespaces, which add kernel attack surface.
+
+## After herdr works: close public SSH
+
+Public SSH stays open as a fallback until you know access over the tailnet works. Once `ssh -p 20202 app@<server-name>` works from your laptop, keep that session open and, as `app`:
+
+```bash
+sudo ufw allow in on tailscale0 to any port 20202 proto tcp comment 'SSH over the tailnet'
+sudo ufw delete allow 20202/tcp
+```
+
+Tailscale's own firewall rules already accept tailnet traffic before UFW sees it; the first rule documents the intent and keeps working if that changes. From another terminal, check `ssh -p 20202 app@<server-name>` again before closing the session. You can then also close the SSH port in your provider's firewall. From the internet only Tailscale's UDP port remains reachable, which Tailscale opens itself and which answers only to tailnet peers.
+
+To undo it, run `sudo ufw allow 20202/tcp` from the provider's web console.
+
+## Recovery
+
+- **Lost access over the tailnet:** log in as `app` over public SSH if it is still open, or use your provider's web console, then check `sudo tailscale status`. If the server's node key was revoked, rejoin with a new tagged key: `sudo tailscale up --auth-key=file:/path/to/key --ssh`.
+- **A misbehaving agent:** as `app`, stop everything `agent` runs, herdr and rootless containers included, and keep it from starting at boot:
+
+  ```bash
+  sudo loginctl disable-linger agent
+  sudo loginctl terminate-user agent
+  ```
+
+  Then revoke the tokens it held (see Credentials). `sudo loginctl enable-linger agent` lets it run again.
+- **Different resource limits:** edit `/etc/systemd/system/user-$(id -u agent).slice.d/50-agent-limits.conf`, then `sudo systemctl daemon-reload`.
+- **The rootful Docker daemon:** `sudo systemctl enable --now containerd.service docker.socket docker.service`. `app` is in the docker group, so that daemon gives `app` root, as upstream; `agent` stays outside it.
+- **A failed run:** the script runs once; start again on a fresh server.
+
 ## Things to know
 
 ### Fresh servers only, one run
 
-The script refuses to run when the `app` user already exists or when it has already run. Provider images with Docker preinstalled are fine: the script reuses their Docker apt repository. If a run fails halfway, for example because of a network error, start again on a fresh server.
+The script refuses to run when the `app` or `agent` user already exists or when `harden.sh` has already run. If a run fails halfway, for example because the auth key was already used, start again on a fresh server.
 
 ### `app` is a full administrator
 
-Passwordless sudo and Docker group membership each give `app` full control of the host. Protect its SSH keys accordingly, and don't run untrusted workloads as `app`.
-
-### Docker-published ports bypass UFW
-
-Docker manages its own firewall rules, so a port published with `docker run -p 8080:80` or a Compose `ports:` entry is reachable from the internet even though UFW doesn't allow it. Bind private services to loopback:
-
-```yaml
-services:
-  web:
-    ports:
-      - "127.0.0.1:8080:80"
-```
-
-Publish on all interfaces only what you intend to expose. See [Docker packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/).
+Passwordless sudo gives `app` full control of the host. Protect its SSH keys accordingly, and don't run agents or untrusted workloads as `app`.
 
 ### Cloud firewalls
 
-Many providers filter traffic before it reaches the server. Allow the new SSH port there too, and 80/443 if you serve HTTP, or you won't be able to connect.
+Many providers filter traffic before it reaches the server. Allow the SSH port there too, or you won't be able to connect over the internet.
 
 ### Updates after the first run
 
-The package upgrade runs once. Ubuntu's unattended-upgrades keeps installing Ubuntu security updates by default, and the script leaves that policy unchanged. Packages from Docker's repository aren't part of the default policy; update them with `sudo apt update && sudo apt upgrade`.
+The package upgrade runs once. Ubuntu's unattended-upgrades keeps installing Ubuntu security updates by default, and the script leaves that policy unchanged. Packages from Docker's and Tailscale's repositories aren't part of the default policy; update them as `app` with `sudo apt update && sudo apt upgrade`. The agents and `hc` live in `agent`'s home and update themselves or with their own update commands (`hc update`).
 
 ### Changing things later
 
-The script doesn't manage the server after its run. To add or remove SSH keys, edit `/home/app/.ssh/authorized_keys`. To change the SSH port, edit `/etc/ssh/sshd_config.d/00-secure-ubuntu-server.conf`, the UFW rules and `/etc/fail2ban/jail.d/secure-ubuntu-server.local`. Copies of files the script replaced are kept under `/var/backups/secure-ubuntu-server/`.
+The script doesn't manage the server after its run. Files it writes, besides those from `harden.sh`:
+
+- `/etc/systemd/system/user-<uid>.slice.d/50-agent-limits.conf`: `agent`'s resource limits.
+- `/etc/systemd/system/user@<uid>.service.d/50-agent-delegate.conf`: cgroup controllers for rootless Docker.
+- `/etc/apt/sources.list.d/tailscale.list` and `/usr/share/keyrings/tailscale-archive-keyring.gpg`: Tailscale's package repository.
+
+To change the SSH port, edit `/etc/ssh/sshd_config.d/00-secure-ubuntu-server.conf`, the UFW rules, `/etc/fail2ban/jail.d/secure-ubuntu-server.local` and the port in the tailnet policy. Copies of files the scripts replaced are kept under `/var/backups/secure-ubuntu-server/`.
 
 ### Memory overcommit
 
-The script sets `vm.overcommit_memory = 1` in `/etc/sysctl.d/90-secure-ubuntu-server.conf`. It's workload tuning for services like Redis, not a security setting, and is kept for compatibility with earlier versions.
+`harden.sh` sets `vm.overcommit_memory = 1` in `/etc/sysctl.d/90-secure-ubuntu-server.conf`. It's workload tuning for services like Redis, not a security setting.
 
 ## Development
 
 ```bash
-bash tests/run-tests.sh
+bash tests/run-tests.sh        # harden.sh, unchanged from upstream
+bash tests/run-agent-tests.sh  # setup-agent-server.sh
 ```
 
-Runs shellcheck (if installed), syntax checks and regression tests as a regular user, without network access. Validate changes in a disposable Ubuntu 26.04 VM before a release.
+Both run shellcheck (if installed), syntax checks and regression tests as a regular user, without network access. Validate changes in a disposable Ubuntu 26.04 VM before a release.
+
+`harden.sh` and `tests/run-tests.sh` are never edited in this fork, so upstream fixes merge cleanly: use GitHub's Sync fork, or `git fetch upstream && git merge upstream/main`. `setup-agent-server.sh` loads `harden.sh`'s helper functions, and its tests fail if an upstream change renames one or clashes with a function name. `CHANGELOG.md` is upstream's history of `harden.sh`.
 
 ## Credits
 

@@ -97,6 +97,23 @@ check "refuses to run without harden.sh next to it" \
 AGENT_SOURCE_ONLY=1 source "$SCRIPT"
 load_harden
 
+echo "# What setup-agent-server.sh uses from harden.sh"
+# An upstream rename must fail here, not halfway through a server setup.
+has_function() { declare -F "$1" >/dev/null; }
+for name in log warn die on_error cleanup has_tty download apt_get os_codename require_root check_os \
+    check_tools check_fresh_server resolve_inputs write_managed_file server_address; do
+    check "harden.sh defines ${name}" has_function "$name"
+done
+for name in APP_USER APP_HOME DEFAULT_SSH_PORT SUDOERS_FILE BACKUP_ROOT WORK_DIR BACKUP_DIR; do
+    check "harden.sh sets ${name}" test -v "$name"
+done
+resolves_harden_inputs() {
+    local body
+    body=$(declare -f resolve_inputs)
+    [[ $body == *GITHUB_USERNAME* && $body == *SSH_PORT* ]]
+}
+check "resolve_inputs still sets GITHUB_USERNAME and SSH_PORT" resolves_harden_inputs
+
 echo "# Input validation"
 for key in tskey-auth-kAbCdEf1CNTRL-0123456789abcdefABCDEF tskey-auth-abcdefgh; do
     check "accepts auth key '${key:0:16}...'" validate_ts_authkey "$key"
