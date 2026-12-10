@@ -1,4 +1,4 @@
-# agent-vps
+# [in progress] agent-vps
 
 > A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code and Codex) managed by [herdr](https://herdr.dev). `harden.sh` is kept identical to upstream so its fixes merge cleanly; the agent setup lives in `setup-agent-server.sh`.
 
@@ -28,6 +28,7 @@ herdr runs every agent with the full access of the account it connects as; it is
 `setup-agent-server.sh` checks everything it can before changing anything, then:
 
 - Runs [`harden.sh`](harden.sh) unchanged: package upgrade, the `app` user with your GitHub SSH keys, SSH on your port with key login only, UFW, Fail2ban, Docker, shared memory hardening. See [upstream](https://github.com/kkomelin/secure-ubuntu-server) for details.
+- Renames the server to `agent-vps`, or `TS_HOSTNAME`, before Tailscale first starts. Providers' default names often give away the plan, RAM and data center, Tailscale keeps the OS hostname in the machine's details, and the machine name ends up in public certificate logs if you turn on HTTPS. cloud-init is told to keep the new name across reboots.
 - Installs Tailscale from its package repository and joins your tailnet with Tailscale SSH, using a one-time tagged auth key. If the server comes up without a tag, it is logged out again and the script stops: an untagged server would match Tailscale's default SSH rule, which lets its owner log in as any user, root included.
 - Creates the `agent` user and caps its user slice: `MemoryMax=85%`, `CPUQuota` of 90% of all cores, `TasksMax=8192`. It checks in the kernel's cgroup files that the limits are in force.
 - Disables the rootful Docker daemon and containerd, and sets up rootless Docker for `agent`.
@@ -62,7 +63,7 @@ The free Personal plan is enough.
    ```
 
    This replaces the default policy, which allows every device to reach every other one on every port. If you share the tailnet with other people or already have a policy, merge these rules into it instead, and make sure no other rule gives broader access to `tag:agent-server`: rules add up, so a broader one would still apply.
-3. Optional, for HTTPS previews: in **DNS**, keep MagicDNS on and enable **HTTPS Certificates**.
+3. Optional, for HTTPS previews: in **DNS**, keep MagicDNS on and enable **HTTPS Certificates**. Certificates are recorded in public Certificate Transparency logs, so the first one for the server publishes `<server-name>.<your-tailnet>.ts.net`: the name, not access to the server. Pick `TS_HOSTNAME` with that in mind.
 4. In **Settings > Keys**, generate an auth key: not reusable, with the tag `tag:agent-server`. Keep it at hand; it is needed once.
 
 ## Usage
@@ -102,10 +103,12 @@ Optional settings:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TS_HOSTNAME` | the server's hostname | The server's MagicDNS name, `<server-name>` below |
+| `TS_HOSTNAME` | `agent-vps` | The server's hostname and MagicDNS name, `<server-name>` below. Lowercase letters, digits and hyphens |
 | `AGENT_MEMORY_MAX` | `85%` | Memory for everything `agent` runs: a share of RAM, bytes such as `6G`, or `infinity` |
 | `AGENT_CPU_QUOTA` | 90% of all cores | CPU time as a percentage of one core, so `200%` is two cores |
 | `AGENT_TASKS_MAX` | `8192` | Processes and threads, or `infinity` |
+
+Running several servers: give each its own `TS_HOSTNAME`, for example `agents-1` and `agents-2`. With the default, every server is called `agent-vps` and Tailscale renames repeats to `agent-vps-1`, `agent-vps-2` in the order they join, so the tailnet name no longer matches the server's hostname. The tailnet policy applies to every server tagged `tag:agent-server`, and the servers can't reach each other. Each needs its own one-time auth key.
 
 ### 4. Run the setup script
 
@@ -181,7 +184,7 @@ Agents run dev servers on ports 3000-3999, listening on all interfaces (for exam
 
 - Common defaults fall outside the range, such as Vite's 5173 and 8080. Tell the agents to pick a port from 3000-3999, for example in your `AGENTS.md` or `CLAUDE.md`, or widen the range in the tailnet policy.
 - Rootless containers publish the same way: `ports: ["3001:80"]` in Compose makes the container reachable at `http://<server-name>:3001`. Their ports are host sockets, so UFW keeps them off the public internet.
-- For HTTPS, which some browser features require, `app` can serve a port on the tailnet: `sudo tailscale serve --bg 3000` makes it available at `https://<server-name>.<your-tailnet>.ts.net`; `sudo tailscale serve reset` stops it. This needs HTTPS certificates enabled in the tailnet. Agents can't run `tailscale serve`: control over Tailscale could also make services public.
+- For HTTPS, which some browser features require, `app` can serve a port on the tailnet: `sudo tailscale serve --bg 3000` makes it available at `https://<server-name>.<your-tailnet>.ts.net`; `sudo tailscale serve reset` stops it. This needs HTTPS certificates enabled in the tailnet, and the first certificate publishes the server's name in Certificate Transparency logs. Agents can't run `tailscale serve`: control over Tailscale could also make services public.
 
 ## What the sandbox protects, and what it doesn't
 
@@ -253,6 +256,10 @@ The script doesn't manage the server after its run. Files it writes, besides tho
 - `/etc/systemd/system/user-<uid>.slice.d/50-agent-limits.conf`: `agent`'s resource limits.
 - `/etc/systemd/system/user@<uid>.service.d/50-agent-delegate.conf`: cgroup controllers for rootless Docker.
 - `/etc/apt/sources.list.d/tailscale.list` and `/usr/share/keyrings/tailscale-archive-keyring.gpg`: Tailscale's package repository.
+- `/etc/hostname` and the `127.0.1.1` line in `/etc/hosts`: the server's name.
+- `/etc/cloud/cloud.cfg.d/99-agent-vps-hostname.cfg`: keeps cloud-init from restoring the provider's name.
+
+To rename the server later, as `app`: `sudo hostnamectl set-hostname <name>`, update the `127.0.1.1` line in `/etc/hosts` and the names in the cloud-init file, then `sudo tailscale set --hostname=<name>`, and update the machine in herdr.
 
 To change the SSH port, edit `/etc/ssh/sshd_config.d/00-secure-ubuntu-server.conf`, the UFW rules, `/etc/fail2ban/jail.d/secure-ubuntu-server.local` and the port in the tailnet policy. Copies of files the scripts replaced are kept under `/var/backups/secure-ubuntu-server/`.
 

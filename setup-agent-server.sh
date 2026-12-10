@@ -15,7 +15,8 @@
 # must be a one-time key tagged for the server (for example tag:agent-server);
 # an untagged server is logged out again and the script stops.
 #
-# Optional: TS_HOSTNAME (MagicDNS name), AGENT_MEMORY_MAX (default 85%),
+# Optional: TS_HOSTNAME (the server's hostname and MagicDNS name, default
+# agent-vps), AGENT_MEMORY_MAX (default 85%),
 # AGENT_CPU_QUOTA (default 90% of all cores, e.g. 360% on 4 cores) and
 # AGENT_TASKS_MAX (default 8192) for the agent's user slice.
 #
@@ -28,6 +29,10 @@ readonly AGENT_HOME="/home/${AGENT_USER}"
 readonly AGENT_DEFAULT_MEMORY_MAX="85%"
 readonly AGENT_DEFAULT_TASKS_MAX="8192"
 readonly AGENT_MANAGED_HEADER="# Managed by setup-agent-server.sh (agent-vps)."
+readonly DEFAULT_SERVER_NAME="agent-vps"
+readonly HOSTS_FILE="/etc/hosts"
+readonly CLOUD_CFG_DIR="/etc/cloud/cloud.cfg.d"
+readonly CLOUD_NAME_CFG="${CLOUD_CFG_DIR}/99-agent-vps-hostname.cfg"
 readonly TAILSCALE_REPO="https://pkgs.tailscale.com/stable/ubuntu"
 readonly TAILSCALE_KEYRING="/usr/share/keyrings/tailscale-archive-keyring.gpg"
 readonly TAILSCALE_SOURCES="/etc/apt/sources.list.d/tailscale.list"
@@ -39,6 +44,7 @@ HARDEN_SCRIPT=""
 TS_AUTHKEY_FILE=""
 TAILNET_TAGS=""
 TAILNET_NAME=""
+PROVIDER_HOSTNAME=""
 
 # ---------------------------------------------------------
 # Loading harden.sh
@@ -66,6 +72,13 @@ load_harden() {
 validate_ts_authkey() { [[ $1 =~ ^tskey-auth-[A-Za-z0-9-]{8,}$ ]]; }
 
 validate_ts_hostname() { [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; }
+
+# Prints the server's name: $1 in lowercase, as MagicDNS shows it, or the
+# neutral default when $1 is empty.
+agent_server_name() {
+    local name=${1:-$DEFAULT_SERVER_NAME}
+    printf '%s' "${name,,}"
+}
 
 # systemd MemoryMax: a share of physical memory, bytes with an optional
 # K/M/G/T suffix, or infinity.
@@ -111,11 +124,9 @@ resolve_agent_inputs() {
     (umask 077 && printf '%s' "$TS_AUTHKEY" >"$TS_AUTHKEY_FILE")
     unset TS_AUTHKEY
 
-    TS_HOSTNAME=${TS_HOSTNAME:-}
-    if [[ -n $TS_HOSTNAME ]]; then
-        validate_ts_hostname "$TS_HOSTNAME" \
-            || die "Invalid TS_HOSTNAME '${TS_HOSTNAME}'. Use letters, digits and hyphens, at most 63 characters."
-    fi
+    validate_ts_hostname "${TS_HOSTNAME:-$DEFAULT_SERVER_NAME}" \
+        || die "Invalid TS_HOSTNAME '${TS_HOSTNAME:-}'. Use letters, digits and hyphens, at most 63 characters."
+    TS_HOSTNAME=$(agent_server_name "${TS_HOSTNAME:-}")
 
     AGENT_MEMORY_MAX=${AGENT_MEMORY_MAX:-$AGENT_DEFAULT_MEMORY_MAX}
     AGENT_CPU_QUOTA=${AGENT_CPU_QUOTA:-$(default_cpu_quota)}
@@ -170,7 +181,55 @@ run_harden() {
 }
 
 # ---------------------------------------------------------
-# Step 2: Join the tailnet with Tailscale SSH
+# Step 2: Name the server
+# ---------------------------------------------------------
+
+# Reads a hosts file on stdin and prints it with the server's 127.0.1.1 line
+# naming $1: the first such line is replaced, others are dropped, and one is
+# added when there is none.
+render_etc_hosts() {
+    awk -v name="$1" '
+        $1 == "127.0.1.1" { if (!done) print "127.0.1.1 " name; done = 1; next }
+        { print }
+        END { if (!done) print "127.0.1.1 " name }
+    '
+}
+
+# cloud-init settings that keep the name across reboots: preserve_hostname
+# stops cloud-init from setting the hostname, and hostname and fqdn replace the
+# provider's name when cloud-init rewrites /etc/hosts on boot (manage_etc_hosts,
+# which some providers turn on). The provider's vendor-data and the server's
+# user-data still take precedence over this directory.
+render_cloud_name() {
+    printf '%s\n' "$AGENT_MANAGED_HEADER" \
+        "# Keeps the server's name; cloud-init would otherwise restore the provider's name." \
+        "preserve_hostname: true" \
+        "hostname: $1" \
+        "fqdn: $1"
+}
+
+# Providers name servers after their plan and data center (for example
+# ubuntu-4gb-hel1-5). Tailscale names the machine after the OS hostname and
+# keeps the OS hostname in the machine's details, and a certificate from
+# `tailscale serve` publishes the machine name in public Certificate
+# Transparency logs. So the server gets a neutral name before Tailscale first
+# starts.
+set_server_name() {
+    local hosts_src=$HOSTS_FILE
+    PROVIDER_HOSTNAME=$(uname -n)
+    log "Naming the server ${TS_HOSTNAME}"
+    hostnamectl set-hostname "$TS_HOSTNAME"
+    [[ -f $hosts_src ]] || hosts_src=/dev/null
+    write_managed_file "$HOSTS_FILE" 0644 root:root < <(render_etc_hosts "$TS_HOSTNAME" <"$hosts_src")
+    if [[ -d $CLOUD_CFG_DIR ]]; then
+        write_managed_file "$CLOUD_NAME_CFG" 0644 root:root < <(render_cloud_name "$TS_HOSTNAME")
+    fi
+    [[ $(uname -n) == "$TS_HOSTNAME" ]] \
+        || die "The hostname is '$(uname -n)' after renaming, not '${TS_HOSTNAME}'."
+}
+
+# ---------------------------------------------------------
+# Step 3: Join the tailnet with Tailscale SSH
 # ---------------------------------------------------------
 
 install_tailscale() {
@@ -205,10 +264,7 @@ tailnet_dns_name() { jq -r '(.Self.DNSName // "") | rtrimstr(".")'; }
 
 join_tailnet() {
     local status tags state
-    local -a args=(up "--auth-key=file:${TS_AUTHKEY_FILE}" --ssh --timeout=120s)
-    if [[ -n $TS_HOSTNAME ]]; then
-        args+=("--hostname=${TS_HOSTNAME}")
-    fi
+    local -a args=(up "--auth-key=file:${TS_AUTHKEY_FILE}" --ssh --timeout=120s "--hostname=${TS_HOSTNAME}")
     log "Joining the tailnet with Tailscale SSH"
     if ! tailscale "${args[@]}"; then
         rm -f "$TS_AUTHKEY_FILE"
@@ -230,7 +286,7 @@ join_tailnet() {
 }
 
 # ---------------------------------------------------------
-# Step 3: Create the agent account
+# Step 4: Create the agent account
 # ---------------------------------------------------------
 
 # Prints the first subordinate ID after every range in $1 (an /etc/subuid or
@@ -281,7 +337,7 @@ close_app_home() {
 }
 
 # ---------------------------------------------------------
-# Step 4: Limit the agent's resources
+# Step 5: Limit the agent's resources
 # ---------------------------------------------------------
 
 render_slice_limits() {
@@ -345,7 +401,7 @@ missing_controllers() {
 }
 
 # ---------------------------------------------------------
-# Step 5: Docker: rootful daemon off, rootless Docker for the agent
+# Step 6: Docker: rootful daemon off, rootless Docker for the agent
 # ---------------------------------------------------------
 
 disable_rootful_docker() {
@@ -414,7 +470,7 @@ setup_rootless_docker() {
 }
 
 # ---------------------------------------------------------
-# Step 6: Firewall: no public HTTP/HTTPS
+# Step 7: Firewall: no public HTTP/HTTPS
 # ---------------------------------------------------------
 
 # Tailnet traffic is accepted by Tailscale's own rules before UFW sees it, so
@@ -430,7 +486,7 @@ close_public_web_ports() {
 }
 
 # ---------------------------------------------------------
-# Step 7: Check the agent's boundaries
+# Step 8: Check the agent's boundaries
 # ---------------------------------------------------------
 
 verify_agent_boundaries() {
@@ -464,7 +520,7 @@ verify_agent_boundaries() {
 }
 
 # ---------------------------------------------------------
-# Step 8: Summary (the reboot is left to you)
+# Step 9: Summary (the reboot is left to you)
 # ---------------------------------------------------------
 
 print_agent_summary() {
@@ -477,6 +533,7 @@ print_agent_summary() {
     fi
     echo
     echo "Summary"
+    echo "  Hostname: ${TS_HOSTNAME}, replacing the provider's ${PROVIDER_HOSTNAME}."
     echo "  Tailnet:  joined as ${name} with tags: ${TAILNET_TAGS}. Tailscale SSH is on."
     echo "            Apply the tailnet policy from the README before connecting: it allows"
     echo "            Tailscale SSH as ${AGENT_USER} only and limits which ports your devices reach."
@@ -509,7 +566,8 @@ agent_main() {
     # repeats its own checks before it changes anything.
     require_root
     check_os
-    check_tools apt-get apt-cache curl od systemctl loginctl getent useradd usermod runuser install nproc sysctl
+    check_tools apt-get apt-cache curl od systemctl loginctl getent useradd usermod runuser install nproc sysctl \
+        hostnamectl uname awk
     check_fresh_server
     check_agent_fresh
     WORK_DIR=$(mktemp -d)
@@ -520,6 +578,7 @@ agent_main() {
     run_harden
     check_tools jq ufw
     BACKUP_DIR="${BACKUP_ROOT}/$(date +%Y%m%d-%H%M%S)-agent"
+    set_server_name
     install_tailscale
     join_tailnet
     create_agent_user

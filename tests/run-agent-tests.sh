@@ -151,6 +151,27 @@ check "accepts the default SSH port" validate_agent_ssh_port 20202
 check "defaults the CPU quota to 90% of all cores" grep -Eq '^[1-9][0-9]*0%$' <<<"$(default_cpu_quota)"
 check_eq "scales the CPU quota with the core count" "$(($(nproc) * 90))%" "$(default_cpu_quota)"
 
+echo "# Server name"
+check_eq "defaults to a neutral name" agent-vps "$(agent_server_name "")"
+check "the default name is a valid hostname" validate_ts_hostname "$DEFAULT_SERVER_NAME"
+check_eq "lowercases the name, as MagicDNS does" agent-box-1 "$(agent_server_name Agent-Box-1)"
+ubuntu_hosts=$'127.0.0.1 localhost\n127.0.1.1 ubuntu-4gb-hel1-5\n\n::1 ip6-localhost ip6-loopback'
+check_eq "renames the server in Ubuntu's hosts file" \
+    $'127.0.0.1 localhost\n127.0.1.1 agent-vps\n\n::1 ip6-localhost ip6-loopback' \
+    "$(render_etc_hosts agent-vps <<<"$ubuntu_hosts")"
+cloud_hosts=$'# Your system has configured \'manage_etc_hosts\' as True.\n# 127.0.1.1 example\n127.0.1.1 ubuntu-4gb-hel1-5.localdomain ubuntu-4gb-hel1-5\n127.0.0.1 localhost\n\t127.0.1.1\tubuntu-4gb-hel1-5'
+rendered=$(render_etc_hosts agent-vps <<<"$cloud_hosts")
+check_eq "keeps one 127.0.1.1 line in a cloud-init hosts file" 1 "$(grep -c '^127\.0\.1\.1 ' <<<"$rendered")"
+check_not "drops the provider's name" grep -q ubuntu-4gb-hel1-5 <<<"$rendered"
+check "keeps comments" grep -qx '# 127.0.1.1 example' <<<"$rendered"
+check "keeps the localhost line" grep -qx '127.0.0.1 localhost' <<<"$rendered"
+check_eq "adds a 127.0.1.1 line when there is none" $'127.0.0.1 localhost\n127.0.1.1 agent-vps' \
+    "$(render_etc_hosts agent-vps <<<'127.0.0.1 localhost')"
+rendered=$(render_cloud_name agent-vps)
+check "keeps cloud-init from setting the hostname" grep -qx 'preserve_hostname: true' <<<"$rendered"
+check "gives cloud-init the hostname for /etc/hosts" grep -qx 'hostname: agent-vps' <<<"$rendered"
+check "gives cloud-init the FQDN for /etc/hosts" grep -qx 'fqdn: agent-vps' <<<"$rendered"
+
 echo "# Tailscale signing key"
 printf '\x99\x01\x0d\x04' >"${TMP}/key_old"
 printf '\xc6\x33\x04' >"${TMP}/key_new"
