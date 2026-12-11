@@ -129,9 +129,19 @@ ssh -p 20202 app@<server-name>           # admin, over the tailnet
 ssh agent@<server-name>                  # agent, through Tailscale SSH
 ```
 
-As `app`, `sudo -n true && echo "sudo works"` should print `sudo works`. As `agent`, `sudo -n true` should fail. If a login fails, check the tailnet policy and that your provider's firewall allows the SSH port. If you have lost the root session, use your provider's web console.
+As `app`, `sudo -n true && echo "sudo works"` should print `sudo works`. As `agent`, `sudo -n true` should fail. If a login fails, check the tailnet policy and that your provider's firewall allows the SSH port. If you have lost the root session, use your provider's rescue system or root password reset.
 
-### 6. Reboot when convenient
+### 6. Set a password for your provider's console
+
+Your provider's web console is a virtual screen and keyboard: it asks for a password, and SSH keys don't work there. No account has one yet: `harden.sh` creates `app` without a password, and providers usually set none for root when the server is created with an SSH key. So the console can't be used for recovery until you set one. In the root session:
+
+```bash
+passwd
+```
+
+Use a strong, unique password and keep it in your password manager. It works only on the console, because SSH still refuses root logins and passwords. Log in once on your provider's console to check it. Anyone who can open that console controls the server through your provider account anyway, so protect the account with two-factor authentication.
+
+### 7. Reboot when convenient
 
 ```bash
 sudo reboot
@@ -217,7 +227,7 @@ Not protected:
 
 ## After herdr works: close public SSH
 
-Public SSH stays open as a fallback until you know access over the tailnet works. Once `ssh -p 20202 app@<server-name>` works from your laptop, keep that session open and, as `app`:
+Public SSH stays open as a fallback until you know access over the tailnet works. Closing it leaves nothing on the server's public address for scanners or for a flaw in `sshd` to reach; in return, when Tailscale fails, your provider's console is the only way in. So close it only after the console login from step 6 of Usage works. Once `ssh -p 20202 app@<server-name>` works from your laptop, keep that session open and, as `app`:
 
 ```bash
 sudo ufw allow in on tailscale0 to any port 20202 proto tcp comment 'SSH over the tailnet'
@@ -226,11 +236,11 @@ sudo ufw delete allow 20202/tcp
 
 Tailscale's own firewall rules already accept tailnet traffic before UFW sees it; the first rule documents the intent and keeps working if that changes. From another terminal, check `ssh -p 20202 app@<server-name>` again before closing the session. You can then also close the SSH port in your provider's firewall. From the internet only Tailscale's UDP port remains reachable, which Tailscale opens itself and which answers only to tailnet peers.
 
-To undo it, run `sudo ufw allow 20202/tcp` from the provider's web console.
+To undo it, log in as root on the provider's console and run `ufw allow 20202/tcp`.
 
 ## Recovery
 
-- **Lost access over the tailnet:** log in as `app` over public SSH if it is still open, or use your provider's web console, then check `sudo tailscale status`. If the server's node key was revoked, rejoin with a new tagged key: `sudo tailscale up --auth-key=file:/path/to/key --ssh`.
+- **Lost access over the tailnet:** log in as `app` over public SSH if it is still open, or as root on your provider's console (step 6 of Usage), then check `tailscale status`. If the server's node key was revoked, rejoin with a new tagged key: `sudo tailscale up --auth-key=file:/path/to/key --ssh`.
 - **A misbehaving agent:** as `app`, stop everything `agent` runs, herdr and rootless containers included, and keep it from starting at boot:
 
   ```bash
