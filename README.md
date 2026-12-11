@@ -21,7 +21,7 @@ herdr runs every agent with the full access of the account it connects as; it is
 
 - `agent` has no sudo, no access to Docker's root daemon, no SSH keys, and a home folder other users can't open. It can't read `app`'s files. Memory, CPU and process count for everything it runs are capped, so a runaway agent can't take the server down.
 - `agent` gets [rootless Docker](https://docs.docker.com/engine/security/rootless/) for databases, Redis and headless browsers. Container root maps to `agent`, not to root. The rootful Docker daemon and containerd are disabled.
-- Nothing is public except your SSH port. herdr, agents and web app previews are reached over your tailnet, and the tailnet policy decides what your devices can reach: Tailscale SSH as `agent` (port 22), `sshd` for `app` (your SSH port) and previews (3000-3999). The server can't open connections to your other devices.
+- Nothing is public except your SSH port. herdr, agents and web app previews are reached over your tailnet, and the tailnet policy decides what your devices can reach: Tailscale SSH as `agent` (port 22), `sshd` for `app` (your SSH port), previews (3000-3999) and HTTPS previews that `app` serves (443). The server can't open connections to your other devices.
 
 ## What it does
 
@@ -51,8 +51,8 @@ The free Personal plan is enough.
      "grants": [
        // Your own devices keep reaching each other.
        { "src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"] },
-       // Your devices reach the agent server only on Tailscale SSH, sshd and previews.
-       { "src": ["autogroup:member"], "dst": ["tag:agent-server"], "ip": ["tcp:22", "tcp:20202", "tcp:3000-3999"] }
+       // Your devices reach the agent server only on Tailscale SSH, sshd and previews (HTTPS on 443, HTTP on 3000-3999).
+       { "src": ["autogroup:member"], "dst": ["tag:agent-server"], "ip": ["tcp:22", "tcp:20202", "tcp:443", "tcp:3000-3999"] }
        // No grant has tag:agent-server as its source, so the server can't connect to your devices.
      ],
      "ssh": [
@@ -184,7 +184,7 @@ Agents run dev servers on ports 3000-3999, listening on all interfaces (for exam
 
 - Common defaults fall outside the range, such as Vite's 5173 and 8080. Tell the agents to pick a port from 3000-3999, for example in your `AGENTS.md` or `CLAUDE.md`, or widen the range in the tailnet policy.
 - Rootless containers publish the same way: `ports: ["3001:80"]` in Compose makes the container reachable at `http://<server-name>:3001`. Their ports are host sockets, so UFW keeps them off the public internet.
-- For HTTPS, which some browser features require, `app` can serve a port on the tailnet: `sudo tailscale serve --bg 3000` makes it available at `https://<server-name>.<your-tailnet>.ts.net`; `sudo tailscale serve reset` stops it. This needs HTTPS certificates enabled in the tailnet, and the first certificate publishes the server's name in Certificate Transparency logs. Agents can't run `tailscale serve`: control over Tailscale could also make services public.
+- For HTTPS, which some browser features require, `app` can serve a port on the tailnet: `sudo tailscale serve --bg 3000` makes it available at `https://<server-name>.<your-tailnet>.ts.net`; `sudo tailscale serve reset` stops it. This needs HTTPS certificates enabled in the tailnet, and the first certificate publishes the server's name in Certificate Transparency logs. Your devices reach it through the policy's `tcp:443` grant; without that grant the URL times out. The grant gives agents nothing more: `agent` and rootless containers can't listen on ports below 1024, so only `tailscale serve` uses 443. Agents can't run `tailscale serve`: control over Tailscale could also make services public.
 
 ## What the sandbox protects, and what it doesn't
 
