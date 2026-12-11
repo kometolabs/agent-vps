@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Regression checks for setup-agent-server.sh. Runs as a regular user, needs no
-# network and changes nothing outside a temporary directory. The checks for
-# harden.sh itself live in tests/run-tests.sh.
+# Regression checks for setup-agent-server.sh and install-agent-tools.sh. Runs
+# as a regular user, needs no network and changes nothing outside a temporary
+# directory. The checks for harden.sh itself live in tests/run-tests.sh.
 #
 # Usage: bash tests/run-agent-tests.sh
 #
@@ -12,6 +12,7 @@ set -uo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SCRIPT="${ROOT_DIR}/setup-agent-server.sh"
 HARDEN="${ROOT_DIR}/harden.sh"
+TOOLS="${ROOT_DIR}/install-agent-tools.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -62,12 +63,14 @@ fi
 
 echo "# Static checks"
 check "setup-agent-server.sh parses" bash -n "$SCRIPT"
+check "install-agent-tools.sh parses" bash -n "$TOOLS"
 if command -v shellcheck >/dev/null 2>&1; then
-    check "shellcheck passes" shellcheck -x "$SCRIPT" "${BASH_SOURCE[0]}"
+    check "shellcheck passes" shellcheck -x "$SCRIPT" "$TOOLS" "${BASH_SOURCE[0]}"
 else
     echo "skip shellcheck is not installed"
 fi
 check_eq "setup-agent-server.sh ends with the main guard" "fi" "$(tail -n 1 "$SCRIPT")"
+check_eq "install-agent-tools.sh ends with the main guard" "fi" "$(tail -n 1 "$TOOLS")"
 
 # Function names defined by a script when sourced on its own.
 list_functions() {
@@ -75,6 +78,12 @@ list_functions() {
 }
 clashes=$(comm -12 <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") | paste -sd' ' -)
 check_eq "no function shares a name with harden.sh, which is loaded on top" "" "$clashes"
+# These tests load all three scripts into one shell, next to their own helpers.
+test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
+    calls_in_order fake_download installer_env | sort)
+clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
+    <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
+check_eq "install-agent-tools.sh shares no function name with the other scripts or these tests" "" "$clashes"
 
 echo "# Truncated download"
 main_reached='Run this script as root|harden.sh not found next to'
@@ -92,6 +101,18 @@ mkdir -p "${TMP}/alone"
 cp "$SCRIPT" "${TMP}/alone/"
 check "refuses to run without harden.sh next to it" \
     bash -c "bash '${TMP}/alone/setup-agent-server.sh' 2>&1 | grep -q 'harden.sh not found next to'"
+tools_reached='Usage: install-agent-tools \[--only'
+total=$(wc -l <"$TOOLS")
+reached_main=0
+for ((n = 1; n < total; n++)); do
+    if head -n "$n" "$TOOLS" | (cd "$TMP" && bash -s -- --help 2>&1) | grep -Eq "$tools_reached"; then
+        reached_main=$n
+        break
+    fi
+done
+check_eq "no truncated copy of install-agent-tools.sh runs main" 0 "$reached_main"
+check "the complete install-agent-tools.sh runs main" \
+    bash -c "bash '${TOOLS}' --help 2>&1 | grep -Eq '${tools_reached}'"
 
 # shellcheck source-path=SCRIPTDIR source=../setup-agent-server.sh
 AGENT_SOURCE_ONLY=1 source "$SCRIPT"
@@ -237,6 +258,103 @@ printf '%s\n' "cpuset cpu io memory pids" >"${TMP}/controllers_all"
 check_eq "finds every delegated controller" "" "$(missing_controllers "cpu io memory pids" "${TMP}/controllers_all")"
 printf '%s\n' "memory pids" >"${TMP}/controllers_some"
 check_eq "names controllers that are not delegated" "cpu io " "$(missing_controllers "cpu io memory pids" "${TMP}/controllers_some")"
+
+echo "# Agent tools installer"
+check "install-agent-tools.sh sits next to setup-agent-server.sh" test -f "$TOOLS"
+check_eq "setup-agent-server.sh installs it on the agent's PATH" /usr/local/bin/install-agent-tools "$AGENT_TOOLS_BIN"
+calls_in_order() {
+    local body
+    body=$(declare -f "$1")
+    [[ $body == *"$2"*"$3"* ]]
+}
+check "setup-agent-server.sh installs it after the boundary check" \
+    calls_in_order agent_main verify_agent_boundaries install_agent_tools_script
+
+# shellcheck source-path=SCRIPTDIR source=../install-agent-tools.sh
+AGENT_TOOLS_SOURCE_ONLY=1 source "$TOOLS"
+check "checks the account before installing anything" \
+    calls_in_order tools_main check_tools_account install_selected_tools
+for tool in "${AGENT_TOOLS[@]}"; do
+    check "${tool} has a command" test -n "$(tool_command "$tool")"
+    check "${tool} has an installer" has_function "install_${tool}"
+done
+check_eq "herdr installs hc" hc "$(tool_command herdr)"
+check_not "has no command for an unknown tool" tool_command foo
+
+check_eq "selects tools in install order, agents before rtk" $'claude\ncodex\nrtk' "$(select_tools rtk,codex,claude)"
+check_eq "selects one tool" herdr "$(select_tools herdr)"
+check_eq "selects a tool named twice once" claude "$(select_tools claude,claude)"
+for list in "" foo claude,foo "claude codex" claude,,codex ,claude Claude; do
+    check_not "rejects the tool list '${list}'" select_tools "$list"
+done
+
+parse_tools_args
+check_eq "installs every tool by default" "${AGENT_TOOLS[*]}" "${TOOLS_SELECTED[*]}"
+check_eq "does not update by default" 0 "$TOOLS_UPDATE"
+parse_tools_args --only codex,claude --update
+check_eq "reads --only" "claude codex" "${TOOLS_SELECTED[*]}"
+check_eq "reads --update" 1 "$TOOLS_UPDATE"
+parse_tools_args --only=rtk
+check_eq "reads --only=" rtk "${TOOLS_SELECTED[*]}"
+for args in "--only foo" "--only" "--only=" "--bogus" "claude"; do
+    # shellcheck disable=SC2086 # the arguments are split on purpose
+    check_not "rejects arguments '${args}'" bash -c "AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; parse_tools_args ${args}" 2>/dev/null
+done
+check "prints usage for --help" bash -c "AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; parse_tools_args --help | grep -q '^Usage: install-agent-tools'"
+
+check_not "accepts the agent's own group" admin_group "agent"
+for groups in "app sudo" "admin" "users wheel" "agent docker" "root"; do
+    check "refuses an account in '${groups}'" test -n "$(admin_group "$groups")"
+done
+check_eq "names the administrator group" sudo "$(admin_group "app adm sudo")"
+# A stand-in sudo that succeeds, as it does for app through its sudoers file.
+mkdir -p "${TMP}/sudo_ok"
+printf '#!/bin/sh\nexit 0\n' >"${TMP}/sudo_ok/sudo"
+chmod +x "${TMP}/sudo_ok/sudo"
+check "refuses an account that can use sudo, whatever its groups" \
+    bash -c "PATH='${TMP}/sudo_ok':\$PATH; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; check_tools_account 2>&1 | grep -q 'can use sudo'"
+
+# shellcheck disable=SC2016 # the installer expands it, not this shell
+printf '#!/bin/sh\necho "ran with ${INSTALLER_SETTING:-nothing}"\n' >"${TMP}/installer_ok"
+printf '<html>Not Found</html>' >"${TMP}/installer_html"
+printf '\n#!/bin/sh\n' >"${TMP}/installer_late"
+: >"${TMP}/installer_empty"
+check "accepts an installer that starts with #!" looks_like_shell_script "${TMP}/installer_ok"
+check_not "rejects an HTML error page as an installer" looks_like_shell_script "${TMP}/installer_html"
+check_not "rejects an installer without #! on its first line" looks_like_shell_script "${TMP}/installer_late"
+check_not "rejects an empty installer download" looks_like_shell_script "${TMP}/installer_empty"
+
+# run_installer with downloads from local files instead of the network.
+installer_env() {
+    (
+        fake_download() { cp "$1" "$2"; }
+        tools_download() { fake_download "$@"; }
+        TOOLS_WORK_DIR=$(mktemp -d -p "$TMP")
+        HOME=$TMP
+        run_installer "$@"
+    )
+}
+check_eq "runs a downloaded installer with its settings" "ran with yes" \
+    "$(installer_env test "${TMP}/installer_ok" sh INSTALLER_SETTING=yes)"
+check_eq "runs a downloaded installer without settings" "ran with nothing" \
+    "$(installer_env test "${TMP}/installer_ok" sh)"
+check_not "does not run an HTML error page" installer_env test "${TMP}/installer_html" sh 2>/dev/null
+check_not "fails when the download fails" installer_env test "${TMP}/missing" sh 2>/dev/null
+
+(
+    PATH=/usr/bin:/bin
+    HOME=/home/someone
+    use_local_bin
+    printf '%s %s' "$LOCAL_BIN_ON_PATH" "$PATH"
+) >"${TMP}/path_out"
+check_eq "adds ~/.local/bin to PATH when it is missing" "0 /home/someone/.local/bin:/usr/bin:/bin" "$(cat "${TMP}/path_out")"
+(
+    PATH=/home/someone/.local/bin:/usr/bin
+    HOME=/home/someone
+    use_local_bin
+    printf '%s %s' "$LOCAL_BIN_ON_PATH" "$PATH"
+) >"${TMP}/path_out"
+check_eq "leaves PATH alone when ~/.local/bin is on it" "1 /home/someone/.local/bin:/usr/bin" "$(cat "${TMP}/path_out")"
 
 echo
 if ((FAILURES > 0)); then

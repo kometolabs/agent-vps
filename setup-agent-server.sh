@@ -4,7 +4,9 @@
 # Prepares a fresh Ubuntu server for coding agents managed by herdr: runs
 # harden.sh unchanged, then adds an unprivileged 'agent' account with resource
 # limits and rootless Docker, closes the public HTTP/HTTPS openings, and joins
-# the server to a tailnet with Tailscale SSH.
+# the server to a tailnet with Tailscale SSH. It also copies
+# install-agent-tools.sh to /usr/local/bin, for the agent to install Claude
+# Code, Codex and its other tools later.
 #
 # Usage: ./setup-agent-server.sh
 #    or: GITHUB_USERNAME=your_username SSH_PORT=20202 TS_AUTHKEY=tskey-auth-... ./setup-agent-server.sh
@@ -39,8 +41,10 @@ readonly TAILSCALE_SOURCES="/etc/apt/sources.list.d/tailscale.list"
 readonly CGROUP_ROOT="/sys/fs/cgroup"
 readonly SUBID_DEFAULT_START=100000
 readonly SUBID_COUNT=65536
+readonly AGENT_TOOLS_BIN="/usr/local/bin/install-agent-tools"
 
 HARDEN_SCRIPT=""
+AGENT_TOOLS_INSTALLED=0
 TS_AUTHKEY_FILE=""
 TAILNET_TAGS=""
 TAILNET_NAME=""
@@ -520,7 +524,26 @@ verify_agent_boundaries() {
 }
 
 # ---------------------------------------------------------
-# Step 9: Summary (the reboot is left to you)
+# Step 9: The agent tools installer
+# ---------------------------------------------------------
+
+# Copies install-agent-tools.sh to /usr/local/bin, so the agent can install and
+# update Claude Code, Codex and its other tools from any terminal without
+# downloading this repository again. Running it is optional and left to you.
+install_agent_tools_script() {
+    local src
+    src="$(dirname -- "$HARDEN_SCRIPT")/install-agent-tools.sh"
+    if [[ ! -f $src ]]; then
+        warn "install-agent-tools.sh is not next to setup-agent-server.sh; install the agent tools by hand (see the README)."
+        return 0
+    fi
+    log "Installing ${AGENT_TOOLS_BIN}"
+    install -m 0755 -o root -g root "$src" "$AGENT_TOOLS_BIN"
+    AGENT_TOOLS_INSTALLED=1
+}
+
+# ---------------------------------------------------------
+# Step 10: Summary (the reboot is left to you)
 # ---------------------------------------------------------
 
 print_agent_summary() {
@@ -538,6 +561,9 @@ print_agent_summary() {
     echo "            Apply the tailnet policy from the README before connecting: it allows"
     echo "            Tailscale SSH as ${AGENT_USER} only and limits which ports your devices reach."
     echo "  herdr:    add the machine as ${AGENT_USER}@${name} (Tailscale SSH, no key needed)."
+    if ((AGENT_TOOLS_INSTALLED == 1)); then
+        echo "  Tools:    as ${AGENT_USER}, run install-agent-tools for Claude Code, Codex, rtk and herdr-core."
+    fi
     echo "  Admin:    ssh -p ${SSH_PORT} ${APP_USER}@$(server_address)    (public fallback)"
     echo "            ssh -p ${SSH_PORT} ${APP_USER}@${name}    (over the tailnet)"
     echo "            Keep this session open until the admin login works from another terminal."
@@ -590,6 +616,7 @@ agent_main() {
     setup_rootless_docker
     close_public_web_ports
     verify_agent_boundaries
+    install_agent_tools_script
     print_agent_summary
 }
 

@@ -34,6 +34,7 @@ herdr runs every agent with the full access of the account it connects as; it is
 - Disables the rootful Docker daemon and containerd, and sets up rootless Docker for `agent`.
 - Removes the public HTTP and HTTPS openings that `harden.sh` adds.
 - Checks, as `agent`, that it can't use sudo, reach a Docker socket, read `app`'s home, sudoers or backups, or change Tailscale settings.
+- Copies [`install-agent-tools.sh`](install-agent-tools.sh) to `/usr/local/bin/install-agent-tools`, which `agent` can run later to install Claude Code, Codex and its other tools.
 - Leaves the reboot to you.
 
 ## Before you start: Tailscale
@@ -148,22 +149,33 @@ herdr's apps reach the server through `hc` (herdr-core) on the server, running a
 hc machine add agent@<server-name> --name agents
 ```
 
-It asks before copying `hc` to the server. You can also install it yourself: log in as `agent` and run `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`. The desktop app's add-machine dialog takes the same target. On the phone, keep the Tailscale app connected and add the machine as `agent@<server-name>`.
+It asks before copying `hc` to the server. You can also install it yourself as `agent`, with `install-agent-tools` (below) or `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`. The desktop app's add-machine dialog takes the same target. On the phone, keep the Tailscale app connected and add the machine as `agent@<server-name>`.
 
 herdr's server runs as a systemd user service of `agent`, within its resource limits, and keeps running when you disconnect, so agents keep working. A reboot stops it; the next connection starts it again, and agents that support it resume their sessions.
 
 herdr terminals have the full user session environment. A plain `ssh agent@<server-name>` shell, which Tailscale SSH starts through `su`, lacks `XDG_RUNTIME_DIR`, so `systemctl --user` fails there until you run `export XDG_RUNTIME_DIR=/run/user/$(id -u)`. Docker works in both.
 
-### Install Claude Code and Codex as `agent`
+### Install the agent tools as `agent`
 
 In a terminal on the server as `agent`, for example a herdr terminal:
+
+```bash
+install-agent-tools                       # Claude Code, Codex, rtk and herdr-core
+install-agent-tools --only claude,codex   # or just some of them
+install-agent-tools --list                # what is installed
+install-agent-tools --update              # later: run the installers again
+```
+
+Each tool comes from its vendor's official installer and lands in `agent`'s `~/.local/bin`, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. [rtk](https://github.com/rtk-ai/rtk) compresses the output of the commands agents run, to save tokens; installing it also hooks it into Claude Code and Codex. Leave it out with `--only claude,codex,herdr` if you don't want that. Claude Code and Codex also update themselves.
+
+On a server set up before `install-agent-tools` existed, add it as `app` from a download of the repository (step 2 of Usage): `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`. Or install the tools by hand:
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash
 curl -fsSL https://chatgpt.com/codex/install.sh | sh
 ```
 
-Both install into `agent`'s home without sudo. Log in once:
+Log in once:
 
 - Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back.
 - Codex: run `codex login --device-auth` and follow the device code flow.
@@ -258,6 +270,7 @@ The script doesn't manage the server after its run. Files it writes, besides tho
 - `/etc/apt/sources.list.d/tailscale.list` and `/usr/share/keyrings/tailscale-archive-keyring.gpg`: Tailscale's package repository.
 - `/etc/hostname` and the `127.0.1.1` line in `/etc/hosts`: the server's name.
 - `/etc/cloud/cloud.cfg.d/99-agent-vps-hostname.cfg`: keeps cloud-init from restoring the provider's name.
+- `/usr/local/bin/install-agent-tools`: a copy of `install-agent-tools.sh`. Replace it with a newer revision's copy as `app`: `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`.
 
 To rename the server later, as `app`: `sudo hostnamectl set-hostname <name>`, update the `127.0.1.1` line in `/etc/hosts` and the names in the cloud-init file, then `sudo tailscale set --hostname=<name>`, and update the machine in herdr.
 
@@ -271,7 +284,7 @@ To change the SSH port, edit `/etc/ssh/sshd_config.d/00-secure-ubuntu-server.con
 
 ```bash
 bash tests/run-tests.sh        # harden.sh, unchanged from upstream
-bash tests/run-agent-tests.sh  # setup-agent-server.sh
+bash tests/run-agent-tests.sh  # setup-agent-server.sh and install-agent-tools.sh
 ```
 
 Both run shellcheck (if installed), syntax checks and regression tests as a regular user, without network access. Validate changes in a disposable Ubuntu 26.04 VM before a release.
