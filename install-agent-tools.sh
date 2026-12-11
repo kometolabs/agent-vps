@@ -2,36 +2,47 @@
 
 #
 # Installs the coding agent tools for the agent account: Claude Code, Codex,
-# rtk and herdr-core (hc). Each comes from its vendor's official installer and
-# lands in ~/.local/bin, without sudo. Optional: the tools can also be
-# installed by hand, as the README shows.
+# rtk, herdr-core (hc), mise with Node LTS and uv, and agent-browser, and registers
+# the context7 MCP server with the agents. Each comes from its vendor's
+# official installer or package and lands in the account's home, without sudo.
+# Optional: the tools can also be installed by hand, as the README shows.
 #
-# Usage: install-agent-tools [--only claude,codex,rtk,herdr] [--update]
+# Usage: install-agent-tools [--only claude,codex,rtk,herdr,mise,agent-browser,context7] [--update]
 #    or: install-agent-tools --list
 #
 # Run it as the agent account, for example in a herdr terminal, never as root
 # or an administrator: the installers run with the account's access, and so do
 # the agents they install. Tools already installed are skipped; --update runs
 # their installers again. Selecting rtk also hooks it into Claude Code and
-# Codex, when they are installed. Logging in to Claude Code and Codex stays
-# manual (see the README).
+# Codex, when they are installed. context7 asks for an optional API key, or
+# reads CONTEXT7_API_KEY. Logging in to Claude Code and Codex stays manual
+# (see the README).
 #
 # setup-agent-server.sh copies this script to /usr/local/bin/install-agent-tools.
 # It also runs on its own: bash install-agent-tools.sh
 #
 # Adding a tool: append its name to AGENT_TOOLS, give its command in
-# tool_command and write an install_<name> function.
+# tool_command and write an install_<name> function (hyphens in the name
+# become underscores).
 #
 # Everything below is defined in functions and tools_main runs on the last
 # line, so a truncated download runs nothing.
 #
 
-# Agents come before rtk, which hooks into them.
-readonly -a AGENT_TOOLS=(claude codex rtk herdr)
+# Agents come before rtk and context7, which hook into them, and mise before
+# agent-browser, which runs on its Node.
+readonly -a AGENT_TOOLS=(claude codex rtk herdr mise agent-browser context7)
 readonly CLAUDE_INSTALLER_URL="https://claude.ai/install.sh"
 readonly CODEX_INSTALLER_URL="https://chatgpt.com/codex/install.sh"
 readonly RTK_INSTALLER_URL="https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh"
 readonly HERDR_INSTALLER_URL="https://releases.herdr.dev/core/install.sh"
+readonly MISE_INSTALLER_URL="https://mise.run"
+readonly MISE_NODE="node@lts"
+# Global defaults: Node for agent-browser and npm tools, uv for Python.
+readonly -a MISE_DEFAULTS=("$MISE_NODE" uv@latest)
+# shellcheck disable=SC2016 # expanded by ~/.bashrc, not here
+readonly MISE_ACTIVATION='eval "$(~/.local/bin/mise activate bash)"'
+readonly CONTEXT7_URL="https://mcp.context7.com/mcp"
 
 TOOLS_WORK_DIR=""
 TOOLS_UPDATE=0
@@ -40,6 +51,7 @@ TOOLS_SELECTED=()
 TOOLS_RESULTS=()
 TOOLS_FAILED=()
 LOCAL_BIN_ON_PATH=1
+CONTEXT7_KEYLESS=0
 
 # ---------------------------------------------------------
 # Helpers
@@ -91,13 +103,17 @@ EOF
 # Tools
 # ---------------------------------------------------------
 
-# Prints the command a tool installs; fails for an unknown tool.
+# Prints the command a tool installs, or nothing for context7, an MCP server
+# registered with the agents rather than a command; fails for an unknown tool.
 tool_command() {
     case $1 in
         claude) echo claude ;;
         codex) echo codex ;;
         rtk) echo rtk ;;
         herdr) echo hc ;;
+        mise) echo mise ;;
+        agent-browser) echo agent-browser ;;
+        context7) echo ;;
         *) return 1 ;;
     esac
 }
@@ -105,7 +121,26 @@ tool_command() {
 tool_installed() {
     local command
     command=$(tool_command "$1") || return 1
+    if [[ -z $command ]]; then
+        context7_registered
+        return
+    fi
     command -v "$command" >/dev/null 2>&1
+}
+
+# Succeeds when context7 is registered with every agent installed, and at
+# least one is.
+context7_registered() {
+    local agents=0
+    if tool_installed claude; then
+        agents=1
+        claude mcp get context7 >/dev/null 2>&1 || return 1
+    fi
+    if tool_installed codex; then
+        agents=1
+        codex mcp get context7 >/dev/null 2>&1 || return 1
+    fi
+    ((agents == 1))
 }
 
 # Prints the tools named in $1, a comma-separated list, one per line and in
@@ -249,6 +284,134 @@ install_rtk() { run_installer rtk "$RTK_INSTALLER_URL" sh; }
 # and the agents in them keep running.
 install_herdr() { run_installer herdr "$HERDR_INSTALLER_URL" sh; }
 
+# Adds mise's activation to ~/.bashrc once. It puts the versions a project
+# asks for on PATH in interactive shells, such as herdr's terminals, and the
+# agents started there inherit them.
+activate_mise_in_bashrc() {
+    local rc="${HOME}/.bashrc"
+    if grep -qxF "$MISE_ACTIVATION" "$rc" 2>/dev/null; then
+        return 0
+    fi
+    printf '\n# mise: language runtimes per user and project (added by install-agent-tools)\n%s\n' \
+        "$MISE_ACTIVATION" >>"$rc"
+}
+
+# mise installs language runtimes and CLI tools per user and per project
+# (Node, Python, Go and more), without sudo. Its installer puts it in
+# ~/.local/bin. Node LTS and uv become the defaults: Node for agent-browser
+# and other npm tools, uv for Python projects and mise's pypi: tools.
+install_mise() {
+    run_installer mise "$MISE_INSTALLER_URL" sh || return 1
+    hash -r
+    activate_mise_in_bashrc || return 1
+    (cd "$HOME" && mise use --global "${MISE_DEFAULTS[@]}")
+}
+
+# agent-browser installs with npm: npm from PATH if there is one, otherwise
+# mise's Node LTS. --prefix puts it in ~/.local, so it stays when the default
+# Node version changes. npm blocks packages' install scripts unless allowed;
+# agent-browser's links ~/.local/bin/agent-browser straight to its native
+# binary, so it runs without Node on PATH. It drives the system Google Chrome that
+# setup-agent-server.sh installs: the Chrome `agent-browser install` downloads
+# has no AppArmor profile, so Ubuntu blocks its sandbox.
+install_agent_browser() {
+    local -a npm=(npm)
+    if ! command -v npm >/dev/null 2>&1; then
+        if ! tool_installed mise; then
+            tools_warn "agent-browser needs Node.js. Install mise first: install-agent-tools --only mise,agent-browser"
+            return 1
+        fi
+        npm=(mise exec "$MISE_NODE" -- npm)
+    fi
+    (cd "$HOME" && "${npm[@]}" install --global --prefix "${HOME}/.local" --allow-scripts=agent-browser agent-browser) || return 1
+    if ! command -v google-chrome-stable >/dev/null 2>&1; then
+        tools_warn "Google Chrome is not installed, so agent-browser has no browser to drive. The README shows how to install it."
+    fi
+}
+
+validate_context7_key() { [[ $1 =~ ^[A-Za-z0-9._-]{8,}$ ]]; }
+
+codex_config_file() { printf '%s/config.toml' "${CODEX_HOME:-${HOME}/.codex}"; }
+
+# Prints Codex's config table for context7, with the API key in $1 if any.
+render_codex_context7() {
+    printf '\n[mcp_servers.context7]\nurl = "%s"\n' "$CONTEXT7_URL"
+    if [[ -n $1 ]]; then
+        printf 'http_headers = { "Authorization" = "Bearer %s" }\n' "$1"
+    fi
+}
+
+# Registers context7 with Claude Code at user scope. Without a new key, a
+# registration that exists is kept as it is, with any key it has.
+register_context7_claude() {
+    local -a header=()
+    if claude mcp get context7 >/dev/null 2>&1; then
+        if [[ -z $1 ]]; then
+            tools_log "context7 is already registered with Claude Code"
+            return 0
+        fi
+        claude mcp remove --scope user context7 >/dev/null || return 1
+    fi
+    if [[ -n $1 ]]; then
+        header=(--header "Authorization: Bearer $1")
+    else
+        CONTEXT7_KEYLESS=1
+    fi
+    tools_log "Registering context7 with Claude Code"
+    # --header takes several values, so it goes last, after the name and URL.
+    claude mcp add --scope user --transport http context7 "$CONTEXT7_URL" "${header[@]}"
+}
+
+# Registers context7 with Codex by writing its config table directly:
+# `codex mcp add --url` starts a browser login when a server offers OAuth,
+# which a headless server can't finish. Keeps an existing registration
+# without a new key, like register_context7_claude.
+register_context7_codex() {
+    local config
+    config=$(codex_config_file)
+    if codex mcp get context7 >/dev/null 2>&1; then
+        if [[ -z $1 ]]; then
+            tools_log "context7 is already registered with Codex"
+            return 0
+        fi
+        codex mcp remove context7 >/dev/null || return 1
+    fi
+    tools_log "Registering context7 with Codex"
+    if [[ -z $1 ]]; then
+        CONTEXT7_KEYLESS=1
+    fi
+    mkdir -p "$(dirname "$config")" || return 1
+    render_codex_context7 "$1" >>"$config"
+}
+
+# Registers the hosted context7 MCP server, for current library docs, with the
+# installed agents. Its anonymous rate limits are low; a free API key from
+# context7.com/dashboard raises them. The key comes from CONTEXT7_API_KEY or
+# is asked for without showing it, and Enter skips it. It is stored in the
+# agents' config files, like their logins.
+install_context7() {
+    local key=${CONTEXT7_API_KEY:-} status=0
+    if ! tool_installed claude && ! tool_installed codex; then
+        tools_warn "context7 is registered with Claude Code or Codex; install one of them first."
+        return 1
+    fi
+    if [[ -z $key && -t 0 ]]; then
+        read -rsp "Context7 API key from context7.com/dashboard (optional, Enter to skip): " key || key=""
+        echo
+    fi
+    if [[ -n $key ]] && ! validate_context7_key "$key"; then
+        tools_warn "That does not look like a Context7 API key."
+        return 1
+    fi
+    if tool_installed claude; then
+        register_context7_claude "$key" || status=1
+    fi
+    if tool_installed codex; then
+        register_context7_codex "$key" || status=1
+    fi
+    return "$status"
+}
+
 # Hooks rtk into the agents that are installed, so their shell commands run
 # through it. rtk init leaves a hook that is already registered in place.
 # rtk's telemetry is off unless opted in, but rtk init asks about it once;
@@ -281,7 +444,7 @@ install_selected_tools() {
                 outcome=updated
             fi
             tools_log "${tool}: running its installer"
-            if "install_${tool}" && hash -r && tool_installed "$tool"; then
+            if "install_${tool//-/_}" && hash -r && tool_installed "$tool"; then
                 TOOLS_RESULTS+=("${tool}: ${outcome}")
             else
                 tools_warn "${tool} was not ${outcome}; see the installer's output above."
@@ -309,10 +472,12 @@ print_tools_status() {
     local tool command
     for tool in "${AGENT_TOOLS[@]}"; do
         command=$(tool_command "$tool")
-        if tool_installed "$tool"; then
-            printf '  %-7s %s\n' "$tool" "$(command -v "$command")"
+        if ! tool_installed "$tool"; then
+            printf '  %-13s not installed\n' "$tool"
+        elif [[ -z $command ]]; then
+            printf '  %-13s registered with the installed agents\n' "$tool"
         else
-            printf '  %-7s not installed\n' "$tool"
+            printf '  %-13s %s\n' "$tool" "$(command -v "$command")"
         fi
     done
 }
@@ -325,8 +490,15 @@ print_tools_summary() {
         echo "  PATH:   ~/.local/bin is not on this shell's PATH yet. Open a new terminal,"
         echo "          or run: export PATH=\"\$HOME/.local/bin:\$PATH\""
     fi
+    if tool_installed mise && ! command -v node >/dev/null 2>&1; then
+        echo "  mise:   open a new terminal to get mise's Node on PATH."
+    fi
     if tool_installed claude || tool_installed codex; then
         echo "  Login:  once, if not done yet: run claude, and codex login --device-auth."
+    fi
+    if ((CONTEXT7_KEYLESS == 1)); then
+        echo "  Key:    context7 runs without an API key, at low rate limits. To add a free key"
+        echo "          from context7.com/dashboard: install-agent-tools --only context7 --update"
     fi
     if ((${#TOOLS_FAILED[@]} > 0)); then
         echo "  Failed: ${TOOLS_FAILED[*]}. Run install-agent-tools again to retry."

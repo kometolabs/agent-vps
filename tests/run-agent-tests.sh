@@ -80,7 +80,7 @@ clashes=$(comm -12 <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functio
 check_eq "no function shares a name with harden.sh, which is loaded on top" "" "$clashes"
 # These tests load all three scripts into one shell, next to their own helpers.
 test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
-    calls_in_order fake_download installer_env | sort)
+    calls_in_order fake_download installer_env in_fake_home is_known_tool | sort)
 clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
     <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
 check_eq "install-agent-tools.sh shares no function name with the other scripts or these tests" "" "$clashes"
@@ -270,18 +270,71 @@ calls_in_order() {
 check "setup-agent-server.sh installs it after the boundary check" \
     calls_in_order agent_main verify_agent_boundaries install_agent_tools_script
 
+echo "# Files for the agent's home"
+check "${AGENT_HOME_SRC}/${AGENT_NOTES} sits next to setup-agent-server.sh" \
+    test -f "${ROOT_DIR}/${AGENT_HOME_SRC}/${AGENT_NOTES}"
+check "setup-agent-server.sh copies them after the boundary check" \
+    calls_in_order agent_main verify_agent_boundaries install_agent_home
+check "setup-agent-server.sh wires ${AGENT_NOTES} after copying it" \
+    calls_in_order agent_main install_agent_home link_agent_notes
+mkdir -p "${TMP}/home_src/.config/tool"
+printf 'notes\n' >"${TMP}/home_src/AGENTS.md"
+printf 'setting\n' >"${TMP}/home_src/.config/tool/settings"
+ln -s AGENTS.md "${TMP}/home_src/link"
+check_eq "lists regular files, hidden ones included, but no links" $'.config/tool/settings\nAGENTS.md' \
+    "$(agent_home_files "${TMP}/home_src")"
+
+# Runs a setup step with the agent's home in the folder FAKE_HOME.
+in_fake_home() {
+    (
+        # shellcheck disable=SC2317 # called by the setup step
+        as_agent() { (cd "$FAKE_HOME" && "$@"); }
+        "$@"
+    ) >/dev/null 2>&1
+}
+FAKE_HOME="${TMP}/home"
+mkdir -p "$FAKE_HOME"
+check "copies the files" in_fake_home install_agent_home
+check "copies ${AGENT_NOTES} to the agent's home" \
+    cmp -s "${ROOT_DIR}/${AGENT_HOME_SRC}/${AGENT_NOTES}" "${TMP}/home/${AGENT_NOTES}"
+check "wires ${AGENT_NOTES} into Claude Code and Codex" in_fake_home link_agent_notes
+check_eq "links Codex's global instructions to it" "../${AGENT_NOTES}" "$(readlink "${TMP}/home/.codex/${AGENT_NOTES}")"
+check "Codex's link reaches it" cmp -s "${TMP}/home/${AGENT_NOTES}" "${TMP}/home/.codex/${AGENT_NOTES}"
+check "Claude Code's user memory imports it" grep -qx "@~/${AGENT_NOTES}" "${TMP}/home/.claude/CLAUDE.md"
+FAKE_HOME="${TMP}/empty_home"
+mkdir -p "$FAKE_HOME"
+check "does nothing without ${AGENT_NOTES}" in_fake_home link_agent_notes
+check_eq "wires nothing without ${AGENT_NOTES}" "" "$(ls -A "$FAKE_HOME")"
+
+echo "# Google Chrome"
+check "Chrome is published for amd64" chrome_supported_arch amd64
+check "Chrome is published for arm64" chrome_supported_arch arm64
+check_not "Chrome is not published for armhf" chrome_supported_arch armhf
+rendered=$(render_chrome_sources amd64)
+check "points apt at Google's Chrome repository" grep -qx "URIs: ${CHROME_REPO}" <<<"$rendered"
+check "limits the repository to the server's architecture" grep -qx 'Architectures: amd64' <<<"$rendered"
+check "signs it with the downloaded key only" grep -qx "Signed-By: ${CHROME_BOOTSTRAP_KEY}" <<<"$rendered"
+check_eq "uses the file the package replaces with its own" /etc/apt/sources.list.d/google-chrome.sources "$CHROME_SOURCES"
+check "downloads Chrome's key before anything changes" calls_in_order agent_main prefetch_chrome_key run_harden
+check "installs Chrome after rootless Docker" calls_in_order agent_main setup_rootless_docker install_chrome
+check "starts Chrome as the agent after installing it" calls_in_order agent_main install_chrome check_chrome_as_agent
+
 # shellcheck source-path=SCRIPTDIR source=../install-agent-tools.sh
 AGENT_TOOLS_SOURCE_ONLY=1 source "$TOOLS"
 check "checks the account before installing anything" \
     calls_in_order tools_main check_tools_account install_selected_tools
+is_known_tool() { tool_command "$1" >/dev/null; }
 for tool in "${AGENT_TOOLS[@]}"; do
-    check "${tool} has a command" test -n "$(tool_command "$tool")"
-    check "${tool} has an installer" has_function "install_${tool}"
+    check "${tool} is a known tool" is_known_tool "$tool"
+    check "${tool} has an installer" has_function "install_${tool//-/_}"
 done
 check_eq "herdr installs hc" hc "$(tool_command herdr)"
+check_eq "context7 installs no command" "" "$(tool_command context7)"
 check_not "has no command for an unknown tool" tool_command foo
 
 check_eq "selects tools in install order, agents before rtk" $'claude\ncodex\nrtk' "$(select_tools rtk,codex,claude)"
+check_eq "selects mise before agent-browser and the agents before context7" $'claude\nmise\nagent-browser\ncontext7' \
+    "$(select_tools context7,agent-browser,mise,claude)"
 check_eq "selects one tool" herdr "$(select_tools herdr)"
 check_eq "selects a tool named twice once" claude "$(select_tools claude,claude)"
 for list in "" foo claude,foo "claude codex" claude,,codex ,claude Claude; do
@@ -355,6 +408,79 @@ check_eq "adds ~/.local/bin to PATH when it is missing" "0 /home/someone/.local/
     printf '%s %s' "$LOCAL_BIN_ON_PATH" "$PATH"
 ) >"${TMP}/path_out"
 check_eq "leaves PATH alone when ~/.local/bin is on it" "1 /home/someone/.local/bin:/usr/bin" "$(cat "${TMP}/path_out")"
+
+echo "# mise"
+mkdir -p "${TMP}/mise_home"
+printf '%s\n' '# existing settings' >"${TMP}/mise_home/.bashrc"
+(HOME="${TMP}/mise_home" && activate_mise_in_bashrc && activate_mise_in_bashrc)
+check_eq "adds mise's activation to ~/.bashrc once" 1 "$(grep -cxF "$MISE_ACTIVATION" "${TMP}/mise_home/.bashrc")"
+check "keeps what ~/.bashrc had" grep -qx '# existing settings' "${TMP}/mise_home/.bashrc"
+check "activates the mise in ~/.local/bin" grep -q 'local/bin/mise activate bash' <<<"$MISE_ACTIVATION"
+check "lets agent-browser's install script link its native binary" grep -q -- '--allow-scripts=agent-browser agent-browser' <<<"$(declare -f install_agent_browser)"
+check_eq "makes Node LTS and uv the global defaults" "node@lts uv@latest" "${MISE_DEFAULTS[*]}"
+
+echo "# context7"
+for key in ctx7sk-0123456789abcdef abc_DEF.123-xyz; do
+    check "accepts the API key '${key}'" validate_context7_key "$key"
+done
+for key in "" short 'ctx7sk-abc"def' 'ctx7sk abcdefgh' $'ctx7sk-abcdefgh\nx' 'ctx7sk-abc}defgh'; do
+    check_not "rejects the API key $(printf '%q' "$key")" validate_context7_key "$key"
+done
+check_eq "finds Codex's config in ~/.codex" /home/someone/.codex/config.toml \
+    "$(HOME=/home/someone; unset CODEX_HOME; codex_config_file)"
+check_eq "finds Codex's config in CODEX_HOME" /opt/codex/config.toml "$(CODEX_HOME=/opt/codex codex_config_file)"
+
+# Stand-ins for claude and codex. Each logs its arguments; `mcp get` succeeds
+# when the file registered-<name> exists.
+stubs="${TMP}/stubs"
+stub_path="${stubs}:/usr/local/bin:/usr/bin:/bin"
+mkdir -p "$stubs"
+for name in claude codex; do
+    cat >"${stubs}/${name}" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >>"${stubs}/${name}.log"
+if [ "\$1 \$2" = "mcp get" ]; then test -e "${stubs}/registered-${name}"; else exit 0; fi
+EOF
+    chmod +x "${stubs}/${name}"
+done
+check_not "context7 is not registered while the agents lack it" bash -c "PATH='${stubs}'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; context7_registered"
+touch "${stubs}/registered-claude"
+check_not "context7 is not registered while Codex lacks it" bash -c "PATH='${stubs}'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; context7_registered"
+touch "${stubs}/registered-codex"
+check "context7 is registered when every installed agent has it" bash -c "PATH='${stubs}'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; context7_registered"
+check_not "context7 is not registered without agents" bash -c "PATH='${TMP}/no-bin'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; context7_registered"
+
+: >"${stubs}/claude.log"
+PATH="$stub_path" register_context7_claude "" >/dev/null
+check_not "keeps Claude Code's registration without a new key" grep -q '^mcp add' "${stubs}/claude.log"
+PATH="$stub_path" register_context7_claude ctx7sk-0123456789 >/dev/null
+check "replaces Claude Code's registration with a new key" grep -q '^mcp remove --scope user context7$' "${stubs}/claude.log"
+check_eq "registers context7 with Claude Code at user scope, with the key" \
+    "mcp add --scope user --transport http context7 ${CONTEXT7_URL} --header Authorization: Bearer ctx7sk-0123456789" \
+    "$(grep '^mcp add' "${stubs}/claude.log")"
+rm "${stubs}/registered-claude"
+: >"${stubs}/claude.log"
+PATH="$stub_path" register_context7_claude "" >/dev/null
+check_eq "registers context7 with Claude Code without a key" \
+    "mcp add --scope user --transport http context7 ${CONTEXT7_URL}" "$(grep '^mcp add' "${stubs}/claude.log")"
+
+rm "${stubs}/registered-codex"
+mkdir -p "${TMP}/codex_home"
+printf 'model = "gpt-5"' >"${TMP}/codex_home/config.toml"
+PATH="$stub_path" CODEX_HOME="${TMP}/codex_home" register_context7_codex ctx7sk-0123456789 >/dev/null
+check_not "writes Codex's config without codex mcp add, which starts a browser login" grep -q '^mcp add' "${stubs}/codex.log"
+check "keeps Codex's other settings" grep -qx 'model = "gpt-5"' "${TMP}/codex_home/config.toml"
+check "adds context7 to Codex's config" grep -qx '\[mcp_servers.context7\]' "${TMP}/codex_home/config.toml"
+check "sends the key as an Authorization header, which Codex reads as the server's credential" \
+    grep -qxF 'http_headers = { "Authorization" = "Bearer ctx7sk-0123456789" }' "${TMP}/codex_home/config.toml"
+if python3 -c 'import tomllib' 2>/dev/null; then
+    check_eq "leaves valid TOML with the server's URL" "$CONTEXT7_URL" \
+        "$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["mcp_servers"]["context7"]["url"])' \
+            "${TMP}/codex_home/config.toml")"
+else
+    echo "skip python3 with tomllib is not installed"
+fi
+check_not "has no header without a key" grep -q http_headers <<<"$(render_codex_context7 "")"
 
 echo
 if ((FAILURES > 0)); then

@@ -3,16 +3,19 @@
 #
 # Prepares a fresh Ubuntu server for coding agents managed by herdr: runs
 # harden.sh unchanged, then adds an unprivileged 'agent' account with resource
-# limits and rootless Docker, closes the public HTTP/HTTPS openings, and joins
-# the server to a tailnet with Tailscale SSH. It also copies
-# install-agent-tools.sh to /usr/local/bin, for the agent to install Claude
-# Code, Codex and its other tools later.
+# limits and rootless Docker, installs Google Chrome for agent-browser, closes
+# the public HTTP/HTTPS openings, and joins the server to a tailnet with
+# Tailscale SSH. It also copies install-agent-tools.sh to /usr/local/bin, for
+# the agent to install Claude Code, Codex and its other tools later, and the
+# files in agent-home/ to the agent's home, with ~/AGENTS.md wired into Claude
+# Code and Codex.
 #
 # Usage: ./setup-agent-server.sh
 #    or: GITHUB_USERNAME=your_username SSH_PORT=20202 TS_AUTHKEY=tskey-auth-... ./setup-agent-server.sh
 #
 # Run it as root, once, on a fresh Ubuntu 26.04 server, from a checkout or
-# release archive: harden.sh must sit next to this script. It prompts for
+# release archive: harden.sh must sit next to this script, and so should
+# install-agent-tools.sh and agent-home/. It prompts for
 # GITHUB_USERNAME, SSH_PORT and TS_AUTHKEY when they are not set. The auth key
 # must be a one-time key tagged for the server (for example tag:agent-server);
 # an untagged server is logged out again and the script stops.
@@ -42,9 +45,22 @@ readonly CGROUP_ROOT="/sys/fs/cgroup"
 readonly SUBID_DEFAULT_START=100000
 readonly SUBID_COUNT=65536
 readonly AGENT_TOOLS_BIN="/usr/local/bin/install-agent-tools"
+readonly CHROME_KEY_URL="https://dl.google.com/linux/linux_signing_key.pub"
+readonly CHROME_REPO="https://dl.google.com/linux/chrome-stable/deb/"
+# The package replaces this file with its own on install, and the key below
+# with /usr/share/keyrings/google-chrome.gpg.
+readonly CHROME_SOURCES="/etc/apt/sources.list.d/google-chrome.sources"
+readonly CHROME_BOOTSTRAP_KEY="/etc/apt/keyrings/agent-vps-google-chrome.asc"
+readonly CHROME_BIN="/usr/bin/google-chrome-stable"
+# Folder next to this script whose files are copied to the agent's home.
+readonly AGENT_HOME_SRC="agent-home"
+readonly AGENT_NOTES="AGENTS.md"
 
 HARDEN_SCRIPT=""
 AGENT_TOOLS_INSTALLED=0
+AGENT_NOTES_INSTALLED=0
+CHROME_ARCH=""
+CHROME_STATUS="not installed"
 TS_AUTHKEY_FILE=""
 TAILNET_TAGS=""
 TAILNET_NAME=""
@@ -171,6 +187,26 @@ prefetch_tailscale_key() {
         || die "Could not download Tailscale's signing key for Ubuntu ${codename}. Stopping before any change."
     is_openpgp_binary_key "${WORK_DIR}/tailscale.gpg" \
         || die "Tailscale's signing key download is not an OpenPGP key. Stopping before any change."
+}
+
+# Google publishes Chrome for Linux on amd64 and arm64 only.
+chrome_supported_arch() { [[ $1 == amd64 || $1 == arm64 ]]; }
+
+# Downloads Google's signing key for Chrome before anything changes. On other
+# architectures Chrome is skipped and agent-browser has no browser.
+prefetch_chrome_key() {
+    local arch
+    arch=$(dpkg --print-architecture)
+    if ! chrome_supported_arch "$arch"; then
+        warn "Google Chrome is not published for ${arch}; agent-browser will have no browser."
+        return 0
+    fi
+    log "Downloading Google's signing key for Chrome"
+    download "$CHROME_KEY_URL" "${WORK_DIR}/google-chrome.asc" \
+        || die "Could not download Google's signing key for Chrome. Stopping before any change."
+    grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "${WORK_DIR}/google-chrome.asc" \
+        || die "Google's signing key download is not a PGP public key. Stopping before any change."
+    CHROME_ARCH=$arch
 }
 
 # ---------------------------------------------------------
@@ -474,7 +510,68 @@ setup_rootless_docker() {
 }
 
 # ---------------------------------------------------------
-# Step 7: Firewall: no public HTTP/HTTPS
+# Step 7: Google Chrome for agent-browser
+# ---------------------------------------------------------
+
+render_chrome_sources() {
+    printf '%s\n' "$AGENT_MANAGED_HEADER" \
+        "# Installing google-chrome-stable replaces this file with the package's own." \
+        "Types: deb" \
+        "URIs: ${CHROME_REPO}" \
+        "Suites: stable" \
+        "Components: main" \
+        "Architectures: $1" \
+        "Signed-By: ${CHROME_BOOTSTRAP_KEY}"
+}
+
+# agent-browser drives this system Chrome. The Chrome it downloads itself has
+# no AppArmor profile, so Ubuntu blocks the user namespaces its sandbox needs;
+# Ubuntu's AppArmor covers /opt/google/chrome. The package's dependencies bring
+# the libraries a browser needs on a server without a desktop, and its install
+# script replaces the repository file and key written here with its own, which
+# keep Chrome updated through apt. Chrome is optional for the server, so a
+# failure here is a warning.
+install_chrome() {
+    [[ -n $CHROME_ARCH ]] || return 0
+    log "Installing Google Chrome for agent-browser"
+    install -d -m 0755 /etc/apt/keyrings
+    write_managed_file "$CHROME_BOOTSTRAP_KEY" 0644 root:root <"${WORK_DIR}/google-chrome.asc"
+    write_managed_file "$CHROME_SOURCES" 0644 root:root < <(render_chrome_sources "$CHROME_ARCH")
+    if apt_get update && apt_get install google-chrome-stable && [[ -x $CHROME_BIN ]]; then
+        CHROME_STATUS="installed"
+    else
+        warn "Google Chrome could not be installed; agent-browser will have no browser. The README shows how to install it later."
+    fi
+    # Once the package has written its own repository file, the bootstrap key
+    # is unused. Without the package, both go, so apt keeps working.
+    if [[ $CHROME_STATUS != installed ]] && grep -qF "$CHROME_BOOTSTRAP_KEY" "$CHROME_SOURCES" 2>/dev/null; then
+        rm -f "$CHROME_SOURCES"
+    fi
+    if ! grep -qF "$CHROME_BOOTSTRAP_KEY" "$CHROME_SOURCES" 2>/dev/null; then
+        rm -f "$CHROME_BOOTSTRAP_KEY"
+    fi
+}
+
+# Starts Chrome headless as the agent, as agent-browser does, so a sandbox that
+# AppArmor blocks shows up now rather than in an agent's first session.
+check_chrome_as_agent() {
+    [[ $CHROME_STATUS == installed ]] || return 0
+    log "Starting Google Chrome headless as ${AGENT_USER}"
+    # shellcheck disable=SC2016 # expanded by the agent's shell
+    if as_agent bash -c 'dir=$(mktemp -d) || exit 1
+        timeout 60 "$1" --headless --no-first-run --user-data-dir="$dir" --dump-dom about:blank >/dev/null 2>&1
+        status=$?
+        rm -rf "$dir"
+        exit "$status"' _ "$CHROME_BIN"; then
+        CHROME_STATUS="installed; starts headless as ${AGENT_USER}"
+    else
+        warn "Google Chrome does not start headless as ${AGENT_USER}; agent-browser may fail with 'No usable sandbox!'. See the README."
+        CHROME_STATUS="installed, but did not start headless as ${AGENT_USER}"
+    fi
+}
+
+# ---------------------------------------------------------
+# Step 8: Firewall: no public HTTP/HTTPS
 # ---------------------------------------------------------
 
 # Tailnet traffic is accepted by Tailscale's own rules before UFW sees it, so
@@ -490,7 +587,7 @@ close_public_web_ports() {
 }
 
 # ---------------------------------------------------------
-# Step 8: Check the agent's boundaries
+# Step 9: Check the agent's boundaries
 # ---------------------------------------------------------
 
 verify_agent_boundaries() {
@@ -524,7 +621,7 @@ verify_agent_boundaries() {
 }
 
 # ---------------------------------------------------------
-# Step 9: The agent tools installer
+# Step 10: The agent tools installer
 # ---------------------------------------------------------
 
 # Copies install-agent-tools.sh to /usr/local/bin, so the agent can install and
@@ -543,7 +640,55 @@ install_agent_tools_script() {
 }
 
 # ---------------------------------------------------------
-# Step 10: Summary (the reboot is left to you)
+# Step 11: Files for the agent's home
+# ---------------------------------------------------------
+
+# Prints the regular files under $1, relative to it and sorted, one per line.
+# Hidden files are included; links and other special files are not.
+agent_home_files() {
+    (cd -- "$1" && find . -type f -printf '%P\n' | LC_ALL=C sort)
+}
+
+# Copies the files in agent-home/, next to this script, to the same paths in
+# the agent's home, such as AGENTS.md, the notes for every agent on what this
+# server offers. They are written as the agent, so they belong to it and no
+# write can follow a link in its home.
+install_agent_home() {
+    local src file
+    src="$(dirname -- "$HARDEN_SCRIPT")/${AGENT_HOME_SRC}"
+    if [[ ! -d $src ]]; then
+        warn "${AGENT_HOME_SRC}/ is not next to setup-agent-server.sh; ${AGENT_USER}'s home gets no ${AGENT_NOTES}."
+        return 0
+    fi
+    log "Copying ${AGENT_HOME_SRC}/ to ${AGENT_HOME}"
+    while IFS= read -r file <&3; do
+        as_agent mkdir -p -- "$(dirname -- "$file")"
+        as_agent tee -- "$file" >/dev/null <"${src}/${file}"
+    done 3< <(agent_home_files "$src")
+}
+
+render_claude_import() {
+    printf '%s\n' \
+        "Notes on this server for every agent, shared with Codex through ~/.codex/${AGENT_NOTES}:" \
+        "@~/${AGENT_NOTES}"
+}
+
+# Makes Claude Code and Codex read ~/AGENTS.md in every project. Codex reads
+# global instructions only from ~/.codex/AGENTS.md and never looks above a
+# project's git root. Claude Code reads an AGENTS.md above the project only
+# when the project has no CLAUDE.md, but always loads ~/.claude/CLAUDE.md and
+# its imports.
+link_agent_notes() {
+    as_agent test -f "$AGENT_NOTES" || return 0
+    log "Pointing Claude Code and Codex at ~/${AGENT_NOTES}"
+    as_agent mkdir -p .codex .claude
+    as_agent ln -s "../${AGENT_NOTES}" ".codex/${AGENT_NOTES}"
+    render_claude_import | as_agent tee .claude/CLAUDE.md >/dev/null
+    AGENT_NOTES_INSTALLED=1
+}
+
+# ---------------------------------------------------------
+# Step 12: Summary (the reboot is left to you)
 # ---------------------------------------------------------
 
 print_agent_summary() {
@@ -562,7 +707,12 @@ print_agent_summary() {
     echo "            Tailscale SSH as ${AGENT_USER} only and limits which ports your devices reach."
     echo "  herdr:    add the machine as ${AGENT_USER}@${name} (Tailscale SSH, no key needed)."
     if ((AGENT_TOOLS_INSTALLED == 1)); then
-        echo "  Tools:    as ${AGENT_USER}, run install-agent-tools for Claude Code, Codex, rtk and herdr-core."
+        echo "  Tools:    as ${AGENT_USER}, run install-agent-tools for Claude Code, Codex, rtk, herdr-core,"
+        echo "            mise, agent-browser and the context7 MCP server."
+    fi
+    if ((AGENT_NOTES_INSTALLED == 1)); then
+        echo "  Notes:    ${AGENT_HOME}/${AGENT_NOTES} tells every agent what this server offers."
+        echo "            Claude Code and Codex read it in every project."
     fi
     echo "  Admin:    ssh -p ${SSH_PORT} ${APP_USER}@$(server_address)    (public fallback)"
     echo "            ssh -p ${SSH_PORT} ${APP_USER}@${name}    (over the tailnet)"
@@ -570,6 +720,7 @@ print_agent_summary() {
     echo "  Agent:    no sudo, no rootful Docker, home closed to others."
     echo "            Limits: MemoryMax=${AGENT_MEMORY_MAX} CPUQuota=${AGENT_CPU_QUOTA} TasksMax=${AGENT_TASKS_MAX}"
     echo "  Docker:   rootful daemon and containerd disabled; ${AGENT_USER} has rootless Docker."
+    echo "  Browser:  Google Chrome for agent-browser: ${CHROME_STATUS}."
     echo "  Firewall: public: TCP ${SSH_PORT} only. HTTP and HTTPS are closed."
     echo "  Cloud:    allow TCP port ${SSH_PORT} in your provider's firewall if it has one."
     echo "  Reboot:   ${reboot}. Reboot when convenient, after checking access."
@@ -593,13 +744,14 @@ agent_main() {
     require_root
     check_os
     check_tools apt-get apt-cache curl od systemctl loginctl getent useradd usermod runuser install nproc sysctl \
-        hostnamectl uname awk
+        hostnamectl uname awk find dpkg timeout
     check_fresh_server
     check_agent_fresh
     WORK_DIR=$(mktemp -d)
     resolve_inputs
     resolve_agent_inputs
     prefetch_tailscale_key
+    prefetch_chrome_key
 
     run_harden
     check_tools jq ufw
@@ -614,9 +766,13 @@ agent_main() {
     install_rootless_prereqs
     enable_agent_linger
     setup_rootless_docker
+    install_chrome
+    check_chrome_as_agent
     close_public_web_ports
     verify_agent_boundaries
     install_agent_tools_script
+    install_agent_home
+    link_agent_notes
     print_agent_summary
 }
 

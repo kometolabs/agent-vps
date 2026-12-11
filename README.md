@@ -32,9 +32,11 @@ herdr runs every agent with the full access of the account it connects as; it is
 - Installs Tailscale from its package repository and joins your tailnet with Tailscale SSH, using a one-time tagged auth key. If the server comes up without a tag, it is logged out again and the script stops: an untagged server would match Tailscale's default SSH rule, which lets its owner log in as any user, root included.
 - Creates the `agent` user and caps its user slice: `MemoryMax=85%`, `CPUQuota` of 90% of all cores, `TasksMax=8192`. It checks in the kernel's cgroup files that the limits are in force.
 - Disables the rootful Docker daemon and containerd, and sets up rootless Docker for `agent`.
+- Installs Google Chrome from Google's package repository for [agent-browser](https://agent-browser.dev), and checks that it starts headless as `agent`. The Chrome that agent-browser downloads itself can't start its sandbox here: Ubuntu's AppArmor lets only programs with a profile create the user namespaces the sandbox needs, and Ubuntu's profiles cover `/opt/google/chrome`. On architectures other than amd64 and arm64, Chrome is skipped with a warning, as it is when its installation fails.
 - Removes the public HTTP and HTTPS openings that `harden.sh` adds.
 - Checks, as `agent`, that it can't use sudo, reach a Docker socket, read `app`'s home, sudoers or backups, or change Tailscale settings.
-- Copies [`install-agent-tools.sh`](install-agent-tools.sh) to `/usr/local/bin/install-agent-tools`, which `agent` can run later to install Claude Code, Codex and its other tools.
+- Copies [`install-agent-tools.sh`](install-agent-tools.sh) to `/usr/local/bin/install-agent-tools`, which `agent` can run later to install Claude Code, Codex, mise, agent-browser and its other tools.
+- Copies the files in [`agent-home/`](agent-home) to `agent`'s home. [`AGENTS.md`](agent-home/AGENTS.md) tells every agent what the server offers (no sudo, mise, rootless Docker, the preview ports, HTTPS, the resource limits) and a few working rules: context7 for docs, agent-browser for the browser, no actions on other systems without your consent. `~/.codex/AGENTS.md` links to it and `~/.claude/CLAUDE.md` imports it, so Codex and Claude Code read it in every project.
 - Leaves the reboot to you.
 
 ## Before you start: Tailscale
@@ -170,13 +172,17 @@ herdr terminals have the full user session environment. A plain `ssh agent@<serv
 In a terminal on the server as `agent`, for example a herdr terminal:
 
 ```bash
-install-agent-tools                       # Claude Code, Codex, rtk and herdr-core
+install-agent-tools                       # Claude Code, Codex, rtk, herdr-core, mise, agent-browser, context7
 install-agent-tools --only claude,codex   # or just some of them
 install-agent-tools --list                # what is installed
 install-agent-tools --update              # later: run the installers again
 ```
 
-Each tool comes from its vendor's official installer and lands in `agent`'s `~/.local/bin`, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. [rtk](https://github.com/rtk-ai/rtk) compresses the output of the commands agents run, to save tokens; installing it also hooks it into Claude Code and Codex. Leave it out with `--only claude,codex,herdr` if you don't want that. Claude Code and Codex also update themselves.
+Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. [rtk](https://github.com/rtk-ai/rtk) compresses the output of the commands agents run, to save tokens; installing it also hooks it into Claude Code and Codex. Leave it out with `--only claude,codex,herdr,mise,agent-browser,context7` if you don't want that. Claude Code and Codex also update themselves.
+
+- [mise](https://mise.jdx.dev) installs language runtimes and CLI tools per user and per project, without sudo: Node, Python, Go and more. Node LTS and [uv](https://docs.astral.sh/uv/) become the defaults, and `~/.bashrc` gets mise's activation line, so a terminal opened afterwards has the versions each project asks for. `~/AGENTS.md` tells the agents to pin a project's versions with `mise use`.
+- [agent-browser](https://agent-browser.dev) lets agents open, click through and screenshot pages. It is installed with mise's Node into `~/.local`, as its native binary, so it runs without Node on PATH. It drives the system Google Chrome from the setup script; `agent-browser install` would download a Chrome that can't start its sandbox here.
+- [context7](https://context7.com) is a hosted MCP server with current library docs, registered with Claude Code and Codex. It works without an account at low rate limits, which every agent on the server shares. For higher limits, sign up at [context7.com/dashboard](https://context7.com/dashboard?tab=settings), create a free API key, and paste it when `install-agent-tools` asks; Enter skips it. To add or change the key later: `install-agent-tools --only context7 --update`.
 
 On a server set up before `install-agent-tools` existed, add it as `app` from a download of the repository (step 2 of Usage): `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`. Or install the tools by hand:
 
@@ -198,13 +204,13 @@ Every agent can read everything in `agent`'s home, so give the account only what
 
 - Use narrow, short-lived tokens: for example a GitHub fine-grained token limited to the repositories the agents work on, or a deploy key per repository.
 - Never copy `app`'s SSH keys, your personal keys, or cloud administrator credentials into `agent`'s home.
-- Keep a list of what you gave it. To revoke: delete the tokens where they were issued (GitHub settings, cloud console), log the agents out (`/logout` in Claude Code, `codex logout`), and remove the server from the tailnet in the Tailscale admin console if needed.
+- Keep a list of what you gave it, the context7 API key included. To revoke: delete the tokens where they were issued (GitHub settings, cloud console, the context7 dashboard), log the agents out (`/logout` in Claude Code, `codex logout`), and remove the server from the tailnet in the Tailscale admin console if needed.
 
 ## Previews of web apps
 
 Agents run dev servers on ports 3000-3999, listening on all interfaces (for example `--host 0.0.0.0 --port 3000`). Open them from your laptop or phone at `http://<server-name>:3000`.
 
-- Common defaults fall outside the range, such as Vite's 5173 and 8080. Tell the agents to pick a port from 3000-3999, for example in your `AGENTS.md` or `CLAUDE.md`, or widen the range in the tailnet policy.
+- Common defaults fall outside the range, such as Vite's 5173 and 8080. `agent`'s `~/AGENTS.md` tells the agents to pick a port from 3000-3999; if you widen the range in the tailnet policy, change it there too.
 - Rootless containers publish the same way: `ports: ["3001:80"]` in Compose makes the container reachable at `http://<server-name>:3001`. Their ports are host sockets, so UFW keeps them off the public internet.
 - For HTTPS, which some browser features require, `app` can serve a port on the tailnet: `sudo tailscale serve --bg 3000` makes it available at `https://<server-name>.<your-tailnet>.ts.net`; `sudo tailscale serve reset` stops it. This needs HTTPS certificates enabled in the tailnet, and the first certificate publishes the server's name in Certificate Transparency logs. Your devices reach it through the policy's `tcp:443` grant; without that grant the URL times out. The grant gives agents nothing more: `agent` and rootless containers can't listen on ports below 1024, so only `tailscale serve` uses 443. Agents can't run `tailscale serve`: control over Tailscale could also make services public.
 
@@ -249,6 +255,7 @@ To undo it, log in as root on the provider's console and run `ufw allow 20202/tc
   ```
 
   Then revoke the tokens it held (see Credentials). `sudo loginctl enable-linger agent` lets it run again.
+- **agent-browser fails with `No usable sandbox!`:** it is using a Chrome other than the system one, usually one an agent downloaded with `agent-browser install`. Point it at the system Chrome, for example in `agent`'s `~/.bashrc`: `export AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable`. If Chrome is missing, install it as shown under Changing things later.
 - **Different resource limits:** edit `/etc/systemd/system/user-$(id -u agent).slice.d/50-agent-limits.conf`, then `sudo systemctl daemon-reload`.
 - **The rootful Docker daemon:** `sudo systemctl enable --now containerd.service docker.socket docker.service`. `app` is in the docker group, so that daemon gives `app` root, as upstream; `agent` stays outside it.
 - **A failed run:** the script runs once; start again on a fresh server.
@@ -269,7 +276,7 @@ Many providers filter traffic before it reaches the server. Allow the SSH port t
 
 ### Updates after the first run
 
-The package upgrade runs once. Ubuntu's unattended-upgrades keeps installing Ubuntu security updates by default, and the script leaves that policy unchanged. Packages from Docker's and Tailscale's repositories aren't part of the default policy; update them as `app` with `sudo apt update && sudo apt upgrade`. The agents and `hc` live in `agent`'s home and update themselves or with their own update commands (`hc update`).
+The package upgrade runs once. Ubuntu's unattended-upgrades keeps installing Ubuntu security updates by default, and the script leaves that policy unchanged. Packages from Docker's, Tailscale's and Google's repositories aren't part of the default policy; update them as `app` with `sudo apt update && sudo apt upgrade`. Keep Chrome current: agents open pages you don't control with it. The agents and `hc` live in `agent`'s home and update themselves or with their own update commands (`hc update`); `install-agent-tools --update` updates everything it installed.
 
 ### Changing things later
 
@@ -278,9 +285,29 @@ The script doesn't manage the server after its run. Files it writes, besides tho
 - `/etc/systemd/system/user-<uid>.slice.d/50-agent-limits.conf`: `agent`'s resource limits.
 - `/etc/systemd/system/user@<uid>.service.d/50-agent-delegate.conf`: cgroup controllers for rootless Docker.
 - `/etc/apt/sources.list.d/tailscale.list` and `/usr/share/keyrings/tailscale-archive-keyring.gpg`: Tailscale's package repository.
+- `/etc/apt/sources.list.d/google-chrome.sources` and `/usr/share/keyrings/google-chrome.gpg`: Google's Chrome repository. The script writes the first to install Chrome, and Chrome's package replaces it with its own and adds the key.
 - `/etc/hostname` and the `127.0.1.1` line in `/etc/hosts`: the server's name.
 - `/etc/cloud/cloud.cfg.d/99-agent-vps-hostname.cfg`: keeps cloud-init from restoring the provider's name.
 - `/usr/local/bin/install-agent-tools`: a copy of `install-agent-tools.sh`. Replace it with a newer revision's copy as `app`: `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`.
+- `/home/agent/AGENTS.md`, `/home/agent/.codex/AGENTS.md` (a link to it) and `/home/agent/.claude/CLAUDE.md`: the agents' notes, from `agent-home/`. They belong to `agent`; add your own notes to `~/AGENTS.md`.
+
+On a server set up before `agent-home/` existed, add the notes as `app` from a download of the repository (step 2 of Usage):
+
+```bash
+sudo -u agent tee /home/agent/AGENTS.md >/dev/null <agent-home/AGENTS.md
+sudo -u agent mkdir -p /home/agent/.codex /home/agent/.claude
+sudo -u agent ln -s ../AGENTS.md /home/agent/.codex/AGENTS.md
+echo '@~/AGENTS.md' | sudo -u agent tee -a /home/agent/.claude/CLAUDE.md >/dev/null
+```
+
+If `/home/agent/.codex/AGENTS.md` already exists, the link fails: move its lines to the end of `/home/agent/AGENTS.md`, delete it and run the `ln` line again.
+
+On a server set up before the script installed Chrome, install it as `app`. Its package adds Google's repository, so `apt upgrade` keeps it current:
+
+```bash
+curl -fsSLo /tmp/google-chrome.deb "https://dl.google.com/linux/direct/google-chrome-stable_current_$(dpkg --print-architecture).deb"
+sudo apt install /tmp/google-chrome.deb && rm /tmp/google-chrome.deb
+```
 
 To rename the server later, as `app`: `sudo hostnamectl set-hostname <name>`, update the `127.0.1.1` line in `/etc/hosts` and the names in the cloud-init file, then `sudo tailscale set --hostname=<name>`, and update the machine in herdr.
 
