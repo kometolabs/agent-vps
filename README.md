@@ -299,7 +299,7 @@ bash tests/run-agent-tests.sh  # setup-agent-server.sh and install-agent-tools.s
 
 Both run shellcheck (if installed), syntax checks and regression tests as a regular user, without network access. Validate changes in a disposable Ubuntu 26.04 VM before a release.
 
-`harden.sh` and `tests/run-tests.sh` are never edited in this fork, so upstream fixes merge cleanly: use GitHub's Sync fork, or `git fetch upstream && git merge upstream/main`. `setup-agent-server.sh` loads `harden.sh`'s helper functions, and its tests fail if an upstream change renames one or clashes with a function name. `CHANGELOG.md` is upstream's history of `harden.sh`.
+`harden.sh` and `tests/run-tests.sh` are never edited in this fork, so upstream fixes merge cleanly: use GitHub's Sync fork, or `git fetch upstream && git merge upstream/main`. `setup-agent-server.sh` loads `harden.sh`'s helper functions, and its tests fail if an upstream change renames one or clashes with a function name. `CHANGELOG.md` is upstream's history of `harden.sh`; the fork's own changes are in [`CHANGELOG-agent.md`](CHANGELOG-agent.md).
 
 ## Credits
 
