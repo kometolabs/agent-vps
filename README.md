@@ -8,7 +8,7 @@ Run it once, first thing after creating your virtual server.
 
 __Written for Ubuntu 26.04 LTS. Other releases, including 24.04, are refused.__
 
-> Status: validated on a fresh Ubuntu 26.04 VM with a self-hosted [Headscale](https://github.com/juanfont/headscale) server in place of Tailscale's (install, account boundaries, resource limits, rootless Docker, network exposure, reboots), and on a real server with Tailscale's free Personal plan and herdr's desktop and phone apps (the tailnet policy, Tailscale SSH, HTTP and HTTPS previews, `install-agent-tools`, Claude Code and Codex in herdr). Try it on a disposable server first.
+> Status: validated on a fresh Ubuntu 26.04 VM with a self-hosted [Headscale](https://github.com/juanfont/headscale) server in place of Tailscale's (install, account boundaries, resource limits, rootless Docker, network exposure, reboots, the agents' notes, Google Chrome with agent-browser, mise, the context7 registration), and on a real server with Tailscale's free Personal plan and herdr's desktop and phone apps (the tailnet policy, Tailscale SSH, HTTP and HTTPS previews, `install-agent-tools`, Claude Code and Codex in herdr). Try it on a disposable server first.
 
 ## How it works
 
