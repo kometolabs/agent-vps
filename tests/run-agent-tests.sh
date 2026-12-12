@@ -488,21 +488,6 @@ check_eq "beads installs bd" bd "$(tool_command beads)"
 check_eq "selects the agents and rtk before beads" $'claude\ncodex\nrtk\nbeads' "$(select_tools beads,rtk,codex,claude)"
 check "turns off bd's usage metrics right after installing it" grep -q 'bd metrics off' <<<"$(declare -f install_beads)"
 
-section=$'<!-- BEGIN BEADS INTEGRATION v:1 -->\n## Beads\n<!-- END BEADS INTEGRATION -->'
-printf '# Project\n\n%s\n\n## Build\n' "$section" >"${TMP}/with_section.md"
-printf '# Project\n' >"${TMP}/without_section.md"
-check_eq "takes only the Beads section, from the first file that has one" "$section" \
-    "$(beads_section "${TMP}/without_section.md" "${TMP}/missing.md" "${TMP}/with_section.md")"
-check_not "finds no Beads section in files without one" beads_section "${TMP}/without_section.md" "${TMP}/missing.md"
-
-mkdir -p "${TMP}/notes_home"
-printf '@~/AGENTS.md\n' >"${TMP}/notes_home/CLAUDE.md"
-import_beads_notes "${TMP}/notes_home/CLAUDE.md"
-import_beads_notes "${TMP}/notes_home/CLAUDE.md"
-check_eq "imports BEADS.md once, after what CLAUDE.md had" $'@~/AGENTS.md\n\n@BEADS.md' "$(cat "${TMP}/notes_home/CLAUDE.md")"
-import_beads_notes "${TMP}/notes_home/NEW.md"
-check_eq "starts a missing CLAUDE.md with the import" "@BEADS.md" "$(cat "${TMP}/notes_home/NEW.md")"
-
 if command -v jq >/dev/null 2>&1; then
     printf '%s\n' '{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"bd prime --hook-json"}]}]}}' \
         >"${TMP}/bd_hooks.json"
@@ -583,13 +568,15 @@ EOF
         "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${beads_home}/.claude/settings.json")"
     check_eq "adds bd's SessionStart hook for Claude Code once" "bd prime --hook-json" \
         "$(jq -r '[.hooks.SessionStart[].hooks[].command] | join("|")' "${beads_home}/.claude/settings.json")"
-    check "writes Beads' section to ~/.claude/BEADS.md" grep -q '^## Beads$' "${beads_home}/.claude/BEADS.md"
-    check_eq "imports it from ~/.claude/CLAUDE.md once" $'@~/AGENTS.md\n\n@BEADS.md' "$(cat "${beads_home}/.claude/CLAUDE.md")"
+    check_eq "adds nothing to Claude Code's instructions" "@~/AGENTS.md" "$(cat "${beads_home}/.claude/CLAUDE.md")"
+    check_not "writes no BEADS.md" test -e "${beads_home}/.claude/BEADS.md"
     check "keeps ~/.codex/AGENTS.md a link" test -L "${beads_home}/.codex/AGENTS.md"
     check_eq "adds nothing to the agents' notes" notes "$(cat "${beads_home}/AGENTS.md")"
     check_eq "adds bd's hooks for Codex once" "bd codex-hook SessionStart" \
         "$(jq -r '[.hooks.SessionStart[].hooks[].command] | join("|")' "${beads_home}/.codex/hooks.json")"
-    check "installs bd's Beads skill" test -f "${beads_home}/.agents/skills/beads/SKILL.md"
+    check "installs bd's Beads skill for Codex" test -f "${beads_home}/.agents/skills/beads/SKILL.md"
+    check "installs the same skill for Claude Code" \
+        cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.claude/skills/beads/SKILL.md"
     unset BD_LOG
 else
     echo "skip jq is not installed"
