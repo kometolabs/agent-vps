@@ -437,18 +437,58 @@ install_context7() {
 # recording "no" first keeps the run unattended (`rtk telemetry enable` opts in
 # later). With stdin from /dev/null, any other question rtk adds takes its
 # default instead of waiting.
+# Codex goes first: its rtk rules reach Claude Code too (see
+# claude_reads_codex_rtk), and Claude Code then gets only rtk's hook, so it
+# doesn't load the same rules twice.
 hook_rtk() {
     local status=0
     rtk telemetry disable </dev/null >/dev/null || tools_warn "Could not record rtk's telemetry choice; rtk init may ask."
-    if tool_installed claude; then
-        tools_log "Hooking rtk into Claude Code"
-        rtk init -g --auto-patch </dev/null || status=1
-    fi
     if tool_installed codex; then
         tools_log "Hooking rtk into Codex"
         rtk init -g --codex </dev/null || status=1
     fi
+    if tool_installed claude; then
+        tools_log "Hooking rtk into Claude Code"
+        if claude_reads_codex_rtk; then
+            if ! { rtk init -g --hook-only --auto-patch </dev/null && drop_claude_rtk_notes; }; then
+                status=1
+            fi
+        else
+            rtk init -g --auto-patch </dev/null || status=1
+        fi
+    fi
     return "$status"
+}
+
+# Succeeds when Claude Code already reads rtk's rules for Codex. rtk init -g
+# --codex points ~/.codex/AGENTS.md at its RTK.md with an @ line, which lands
+# in ~/AGENTS.md when ~/.codex/AGENTS.md links to it, and ~/.claude/CLAUDE.md
+# imports ~/AGENTS.md, following that line too. setup-agent-server.sh wires
+# both files this way. Codex itself doesn't follow @ lines; rtk's hook does
+# its work there.
+claude_reads_codex_rtk() {
+    grep -qxF '@~/AGENTS.md' "${HOME}/.claude/CLAUDE.md" 2>/dev/null \
+        && grep -qxF "@$(codex_dir)/RTK.md" "${HOME}/AGENTS.md" 2>/dev/null
+}
+
+# Removes Claude Code's own copy of rtk's rules, which rtk init -g --auto-patch
+# wrote on earlier runs: ~/.claude/RTK.md and the @RTK.md line that imports it,
+# with the blank lines it leaves at the end of ~/.claude/CLAUDE.md. rtk init
+# --uninstall would remove rtk's hook as well.
+drop_claude_rtk_notes() {
+    local file="${HOME}/.claude/CLAUDE.md" target kept
+    rm -f -- "${HOME}/.claude/RTK.md"
+    grep -qxF '@RTK.md' "$file" 2>/dev/null || return 0
+    target=$(readlink -f -- "$file") || return 1
+    kept=$(mktemp "${target}.XXXXXX") || return 1
+    if ! awk '$0 != "@RTK.md" { lines[++n] = $0 }
+        END { while (n > 0 && lines[n] == "") n--; for (i = 1; i <= n; i++) print lines[i] }' "$target" >"$kept"; then
+        rm -f -- "$kept"
+        tools_warn "Could not remove the @RTK.md line from ${target}."
+        return 1
+    fi
+    chmod --reference="$target" -- "$kept"
+    mv -f -- "$kept" "$target"
 }
 
 # Runs bd with $1 as its home and $1/project as the current folder, so what

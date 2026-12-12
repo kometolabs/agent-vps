@@ -80,7 +80,7 @@ clashes=$(comm -12 <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functio
 check_eq "no function shares a name with harden.sh, which is loaded on top" "" "$clashes"
 # These tests load all three scripts into one shell, next to their own helpers.
 test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
-    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with | sort)
+    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with rtk_twice | sort)
 clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
     <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
 check_eq "install-agent-tools.sh shares no function name with the other scripts or these tests" "" "$clashes"
@@ -482,6 +482,78 @@ else
 fi
 check_not "has no header without a key" grep -q http_headers <<<"$(render_codex_context7 "")"
 check_eq "finds Codex's folder in CODEX_HOME" /opt/codex "$(CODEX_HOME=/opt/codex codex_dir)"
+
+echo "# rtk"
+# A stand-in for rtk that writes the rules files and @ lines rtk init 1.3.0
+# writes; their hooks are left out.
+rtk_stubs="${TMP}/rtk_stubs"
+mkdir -p "$rtk_stubs"
+cat >"${rtk_stubs}/rtk" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$RTK_LOG"
+codex=${CODEX_HOME:-$HOME/.codex}
+case "$*" in
+    "init -g --codex")
+        mkdir -p "$codex"
+        printf 'rules\n' >"$codex/RTK.md"
+        grep -qxF "@$codex/RTK.md" "$codex/AGENTS.md" 2>/dev/null || printf '\n@%s\n' "$codex/RTK.md" >>"$codex/AGENTS.md"
+        ;;
+    "init -g --auto-patch")
+        mkdir -p "$HOME/.claude"
+        printf 'rules\n' >"$HOME/.claude/RTK.md"
+        grep -qxF '@RTK.md' "$HOME/.claude/CLAUDE.md" 2>/dev/null || printf '\n@RTK.md\n' >>"$HOME/.claude/CLAUDE.md"
+        ;;
+esac
+EOF
+chmod +x "${rtk_stubs}/rtk"
+mkdir -p "${TMP}/claude_only"
+ln -s "${stubs}/claude" "${TMP}/claude_only/claude"
+# hook_rtk run twice in the home $1 with the agents in $2 on PATH; prints the
+# exit codes.
+rtk_twice() {
+    local _
+    for _ in 1 2; do
+        (
+            HOME=$1
+            PATH="${rtk_stubs}:${2}:/usr/bin:/bin"
+            unset CODEX_HOME
+            hook_rtk >/dev/null 2>&1
+        )
+        printf '%s ' "$?"
+    done
+}
+export RTK_LOG="${TMP}/rtk.log"
+# The server's layout after an earlier run, when Claude Code got its own copy.
+rtk_home="${TMP}/rtk_home"
+mkdir -p "${rtk_home}/.claude" "${rtk_home}/.codex"
+printf 'notes\n' >"${rtk_home}/AGENTS.md"
+ln -s ../AGENTS.md "${rtk_home}/.codex/AGENTS.md"
+printf 'Notes:\n@~/AGENTS.md\n\n@RTK.md\n' >"${rtk_home}/.claude/CLAUDE.md"
+chmod 0600 "${rtk_home}/.claude/CLAUDE.md"
+printf 'rules\n' >"${rtk_home}/.claude/RTK.md"
+check_eq "hooks rtk into both agents, twice" "0 0 " "$(rtk_twice "$rtk_home" "$stubs")"
+check_eq "gives Claude Code only rtk's hook once Codex's rules reach it" 0 \
+    "$(grep -cxF 'init -g --auto-patch' "$RTK_LOG")"
+check_eq "drops Claude Code's own copy of rtk's rules" $'Notes:\n@~/AGENTS.md' "$(cat "${rtk_home}/.claude/CLAUDE.md")"
+check_not "removes Claude Code's RTK.md" test -e "${rtk_home}/.claude/RTK.md"
+check_eq "keeps CLAUDE.md's permissions" 600 "$(stat -c %a "${rtk_home}/.claude/CLAUDE.md")"
+check_eq "points the agents' notes at Codex's rules once" 1 \
+    "$(grep -cxF "@${rtk_home}/.codex/RTK.md" "${rtk_home}/AGENTS.md")"
+check "keeps ~/.codex/AGENTS.md a link" test -L "${rtk_home}/.codex/AGENTS.md"
+# Without Codex, or when CLAUDE.md doesn't import ~/AGENTS.md, Claude Code
+# keeps its own copy.
+rtk_home="${TMP}/rtk_home_claude"
+mkdir -p "${rtk_home}/.claude"
+printf 'Notes:\n@~/AGENTS.md\n' >"${rtk_home}/.claude/CLAUDE.md"
+check_eq "hooks rtk into Claude Code alone, twice" "0 0 " "$(rtk_twice "$rtk_home" "${TMP}/claude_only")"
+check_eq "gives Claude Code alone its own copy, once" 1 "$(grep -cxF '@RTK.md' "${rtk_home}/.claude/CLAUDE.md")"
+rtk_home="${TMP}/rtk_home_own"
+mkdir -p "${rtk_home}/.claude" "${rtk_home}/.codex"
+printf 'mine\n' >"${rtk_home}/.claude/CLAUDE.md"
+rtk_twice "$rtk_home" "$stubs" >/dev/null
+check_eq "gives Claude Code its own copy when it doesn't read ~/AGENTS.md" 1 \
+    "$(grep -cxF '@RTK.md' "${rtk_home}/.claude/CLAUDE.md")"
+unset RTK_LOG
 
 echo "# Beads"
 check_eq "beads installs bd" bd "$(tool_command beads)"
