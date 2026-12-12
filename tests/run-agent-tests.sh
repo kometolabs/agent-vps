@@ -80,7 +80,7 @@ clashes=$(comm -12 <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functio
 check_eq "no function shares a name with harden.sh, which is loaded on top" "" "$clashes"
 # These tests load all three scripts into one shell, next to their own helpers.
 test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
-    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with rtk_twice | sort)
+    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with rtk_twice gh_key_ready | sort)
 clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
     <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
 check_eq "install-agent-tools.sh shares no function name with the other scripts or these tests" "" "$clashes"
@@ -318,6 +318,32 @@ check_eq "uses the file the package replaces with its own" /etc/apt/sources.list
 check "downloads Chrome's key before anything changes" calls_in_order agent_main prefetch_chrome_key run_harden
 check "installs Chrome after rootless Docker" calls_in_order agent_main setup_rootless_docker install_chrome
 check "starts Chrome as the agent after installing it" calls_in_order agent_main install_chrome check_chrome_as_agent
+
+echo "# GitHub CLI"
+check_eq "writes the repository line from GitHub's install guide" \
+    "deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    "$(render_gh_sources amd64 | tail -n 1)"
+check "marks the repository file as the script's" grep -qxF "$AGENT_MANAGED_HEADER" <<<"$(render_gh_sources amd64)"
+check_eq "uses the repository file from GitHub's install guide" /etc/apt/sources.list.d/github-cli.list "$GH_SOURCES"
+printf 'key' >"${TMP}/gh_key"
+check "accepts a file with the expected SHA-256" file_has_sha256 "${TMP}/gh_key" \
+    2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683
+check_not "rejects a file with another SHA-256" file_has_sha256 "${TMP}/gh_key" "$GH_KEYRING_SHA256"
+# prefetch_gh_key with the download replaced by a copy of $1; prints whether
+# the key is ready.
+gh_key_ready() {
+    (
+        download() { cp "$KEY_SOURCE" "$2"; }
+        WORK_DIR=$(mktemp -d -p "$TMP")
+        KEY_SOURCE=$1
+        prefetch_gh_key >/dev/null 2>&1
+        printf '%s' "$GH_KEY_READY"
+    )
+}
+check_eq "skips the GitHub CLI when its key has another SHA-256" 0 "$(gh_key_ready "${TMP}/gh_key")"
+check_eq "skips the GitHub CLI when its key can't be downloaded" 0 "$(gh_key_ready "${TMP}/missing_gh_key")"
+check "downloads GitHub's key before anything changes" calls_in_order agent_main prefetch_gh_key run_harden
+check "installs the GitHub CLI after Chrome" calls_in_order agent_main check_chrome_as_agent install_gh
 
 # shellcheck source-path=SCRIPTDIR source=../install-agent-tools.sh
 AGENT_TOOLS_SOURCE_ONLY=1 source "$TOOLS"

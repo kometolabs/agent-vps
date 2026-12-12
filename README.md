@@ -33,10 +33,11 @@ herdr runs every agent with the full access of the account it connects as; it is
 - Creates the `agent` user and caps its user slice: `MemoryMax=85%`, `CPUQuota` of 90% of all cores, `TasksMax=8192`. It checks in the kernel's cgroup files that the limits are in force.
 - Disables the rootful Docker daemon and containerd, and sets up rootless Docker for `agent`.
 - Installs Google Chrome from Google's package repository for [agent-browser](https://agent-browser.dev), and checks that it starts headless as `agent`. The Chrome that agent-browser downloads itself can't start its sandbox here: Ubuntu's AppArmor lets only programs with a profile create the user namespaces the sandbox needs, and Ubuntu's profiles cover `/opt/google/chrome`. On architectures other than amd64 and arm64, Chrome is skipped with a warning, as it is when its installation fails.
+- Installs the [GitHub CLI](https://cli.github.com) (`gh`) from GitHub's package repository, after checking its signing key against the SHA-256 GitHub publishes. If the key doesn't match or the installation fails, `gh` is skipped with a warning. You log it in as `agent` with a token of your choosing (see Log in once).
 - Removes the public HTTP and HTTPS openings that `harden.sh` adds.
 - Checks, as `agent`, that it can't use sudo, reach a Docker socket, read `app`'s home, sudoers or backups, or change Tailscale settings.
 - Copies [`install-agent-tools.sh`](install-agent-tools.sh) to `/usr/local/bin/install-agent-tools`, which `agent` can run later to install Claude Code, Codex, mise, agent-browser and its other tools.
-- Copies the files in [`agent-home/`](agent-home) to `agent`'s home. [`AGENTS.md`](agent-home/AGENTS.md) tells every agent what the server offers (no sudo, mise, rootless Docker, the preview ports, HTTPS, the resource limits) and a few working rules: context7 for docs, agent-browser for the browser, no actions on other systems without your consent. `~/.codex/AGENTS.md` links to it and `~/.claude/CLAUDE.md` imports it, so Codex and Claude Code read it in every project.
+- Copies the files in [`agent-home/`](agent-home) to `agent`'s home. [`AGENTS.md`](agent-home/AGENTS.md) tells every agent what the server offers (no sudo, mise, rootless Docker, the preview ports, HTTPS, the resource limits) and a few working rules: context7 for docs, agent-browser for the browser, no actions on other systems without your consent, and what agents may do on GitHub. `~/.codex/AGENTS.md` links to it and `~/.claude/CLAUDE.md` imports it, so Codex and Claude Code read it in every project.
 - Leaves the reboot to you.
 
 ## Before you start: Tailscale
@@ -198,6 +199,17 @@ Log in once:
 
 - Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back. The first time you start `claude` in a folder, it asks whether you trust it; until you do, it runs no hooks there, rtk's and Beads' included.
 - Codex: run `codex login --device-auth` and follow the device code flow. Then start `codex`: it shows **Hooks need review** for the hooks `install-agent-tools` added to `~/.codex/hooks.json` (rtk's and Beads'). Choose **Review hooks** to look at them, or **Trust all and continue**. Codex runs no hook you haven't trusted, so without this rtk and Beads don't work in Codex. A hook that changes later, for example with a new bd release, asks again.
+- GitHub CLI: on GitHub, create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with **Repository access: Only select repositories**, picking the repositories the agents work on, and an expiry date. Give it **Contents: Read and write**, for committing and pushing; GitHub adds **Metadata: Read-only** itself. Add **Pull requests**, **Issues** or **Actions: Read-only** if agents should read those with `gh`, and **Workflows: Read and write** only if they change files in `.github/workflows`. Then, as `agent`:
+
+  ```bash
+  gh auth login --with-token     # paste the token, press Enter, then Ctrl-D
+  gh auth setup-git              # git push and pull over HTTPS use gh's login
+  git config --global user.name "Your Name"
+  git config --global user.email "<your no-reply address from github.com/settings/emails>"
+  gh auth status
+  ```
+
+  Clone with `gh repo clone <owner>/<repo>`, which uses HTTPS. gh keeps the token in plain text in `~/.config/gh/hosts.yml`, where every agent can read it, which is why it should reach only the repositories you picked. Before it expires, create a new one and run `gh auth login --with-token` again. `~/AGENTS.md` lets agents read, commit and push, and tells them to ask before anything else that writes to GitHub, such as pull requests, issues and comments.
 
 Their tokens stay in `agent`'s home. Run agents directly in herdr terminals, not inside tmux, so herdr can see their status.
 
@@ -279,7 +291,7 @@ Many providers filter traffic before it reaches the server. Allow the SSH port t
 
 ### Updates after the first run
 
-The package upgrade runs once. Ubuntu's unattended-upgrades keeps installing Ubuntu security updates by default, and the script leaves that policy unchanged. Packages from Docker's, Tailscale's and Google's repositories aren't part of the default policy; update them as `app` with `sudo apt update && sudo apt upgrade`. Keep Chrome current: agents open pages you don't control with it. The agents and `hc` live in `agent`'s home and update themselves or with their own update commands (`hc update`); `install-agent-tools --update` updates everything it installed.
+The package upgrade runs once. Ubuntu's unattended-upgrades keeps installing Ubuntu security updates by default, and the script leaves that policy unchanged. Packages from Docker's, Tailscale's, Google's and GitHub's repositories aren't part of the default policy; update them as `app` with `sudo apt update && sudo apt upgrade`. Keep Chrome current: agents open pages you don't control with it. The agents and `hc` live in `agent`'s home and update themselves or with their own update commands (`hc update`); `install-agent-tools --update` updates everything it installed.
 
 ### Changing things later
 
@@ -289,6 +301,7 @@ The script doesn't manage the server after its run. Files it writes, besides tho
 - `/etc/systemd/system/user@<uid>.service.d/50-agent-delegate.conf`: cgroup controllers for rootless Docker.
 - `/etc/apt/sources.list.d/tailscale.list` and `/usr/share/keyrings/tailscale-archive-keyring.gpg`: Tailscale's package repository.
 - `/etc/apt/sources.list.d/google-chrome.sources` and `/usr/share/keyrings/google-chrome.gpg`: Google's Chrome repository. The script writes the first to install Chrome, and Chrome's package replaces it with its own and adds the key.
+- `/etc/apt/sources.list.d/github-cli.list` and `/etc/apt/keyrings/githubcli-archive-keyring.gpg`: the GitHub CLI's package repository, at the paths GitHub's install guide uses.
 - `/etc/hostname` and the `127.0.1.1` line in `/etc/hosts`: the server's name.
 - `/etc/cloud/cloud.cfg.d/99-agent-vps-hostname.cfg`: keeps cloud-init from restoring the provider's name.
 - `/usr/local/bin/install-agent-tools`: a copy of `install-agent-tools.sh`. Replace it with a newer revision's copy as `app`: `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`.
@@ -310,6 +323,18 @@ On a server set up before the script installed Chrome, install it as `app`. Its 
 ```bash
 curl -fsSLo /tmp/google-chrome.deb "https://dl.google.com/linux/direct/google-chrome-stable_current_$(dpkg --print-architecture).deb"
 sudo apt install /tmp/google-chrome.deb && rm /tmp/google-chrome.deb
+```
+
+On a server set up before the script installed the GitHub CLI, install it as `app` the way the script does. If the `sha256sum` check fails, GitHub has replaced its key: compare it with the hash in [GitHub's install guide](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) before going on.
+
+```bash
+curl -fsSLo /tmp/githubcli.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+  && echo "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b  /tmp/githubcli.gpg" | sha256sum -c \
+  && sudo install -D -m 0644 /tmp/githubcli.gpg /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null \
+  && sudo apt update && sudo apt install gh
+rm -f /tmp/githubcli.gpg
 ```
 
 To rename the server later, as `app`: `sudo hostnamectl set-hostname <name>`, update the `127.0.1.1` line in `/etc/hosts` and the names in the cloud-init file, then `sudo tailscale set --hostname=<name>`, and update the machine in herdr.

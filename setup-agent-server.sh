@@ -3,9 +3,9 @@
 #
 # Prepares a fresh Ubuntu server for coding agents managed by herdr: runs
 # harden.sh unchanged, then adds an unprivileged 'agent' account with resource
-# limits and rootless Docker, installs Google Chrome for agent-browser, closes
-# the public HTTP/HTTPS openings, and joins the server to a tailnet with
-# Tailscale SSH. It also copies install-agent-tools.sh to /usr/local/bin, for
+# limits and rootless Docker, installs Google Chrome for agent-browser and the
+# GitHub CLI, closes the public HTTP/HTTPS openings, and joins the server to a
+# tailnet with Tailscale SSH. It also copies install-agent-tools.sh to /usr/local/bin, for
 # the agent to install Claude Code, Codex and its other tools later, and the
 # files in agent-home/ to the agent's home, with ~/AGENTS.md wired into Claude
 # Code and Codex.
@@ -52,6 +52,17 @@ readonly CHROME_REPO="https://dl.google.com/linux/chrome-stable/deb/"
 readonly CHROME_SOURCES="/etc/apt/sources.list.d/google-chrome.sources"
 readonly CHROME_BOOTSTRAP_KEY="/etc/apt/keyrings/agent-vps-google-chrome.asc"
 readonly CHROME_BIN="/usr/bin/google-chrome-stable"
+readonly GH_KEYRING_URL="https://cli.github.com/packages/githubcli-archive-keyring.gpg"
+# The SHA-256 that GitHub's Linux install guide (docs/install_linux.md in
+# cli/cli) publishes for that keyring. When GitHub replaces the keyring, the
+# GitHub CLI is skipped with a warning until this is updated.
+readonly GH_KEYRING_SHA256="6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b"
+readonly GH_REPO="https://cli.github.com/packages"
+# The paths GitHub's install guide uses, so following it later changes the
+# same files instead of adding a second copy of the repository.
+readonly GH_KEYRING="/etc/apt/keyrings/githubcli-archive-keyring.gpg"
+readonly GH_SOURCES="/etc/apt/sources.list.d/github-cli.list"
+readonly GH_BIN="/usr/bin/gh"
 # Folder next to this script whose files are copied to the agent's home.
 readonly AGENT_HOME_SRC="agent-home"
 readonly AGENT_NOTES="AGENTS.md"
@@ -61,6 +72,8 @@ AGENT_TOOLS_INSTALLED=0
 AGENT_NOTES_INSTALLED=0
 CHROME_ARCH=""
 CHROME_STATUS="not installed"
+GH_KEY_READY=0
+GH_STATUS="not installed"
 TS_AUTHKEY_FILE=""
 TAILNET_TAGS=""
 TAILNET_NAME=""
@@ -207,6 +220,25 @@ prefetch_chrome_key() {
     grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "${WORK_DIR}/google-chrome.asc" \
         || die "Google's signing key download is not a PGP public key. Stopping before any change."
     CHROME_ARCH=$arch
+}
+
+# Succeeds when the file $1 has the SHA-256 $2.
+file_has_sha256() { [[ $(sha256sum <"$1" | cut -d' ' -f1) == "$2" ]]; }
+
+# Downloads the keyring that signs GitHub CLI packages before anything
+# changes, and checks it against the hash GitHub publishes. The GitHub CLI is
+# optional for the server, so a failure skips it with a warning.
+prefetch_gh_key() {
+    log "Downloading GitHub's signing key for the GitHub CLI"
+    if ! download "$GH_KEYRING_URL" "${WORK_DIR}/githubcli.gpg"; then
+        warn "Could not download GitHub's signing key; the GitHub CLI will not be installed. The README shows how to install it later."
+        return 0
+    fi
+    if ! file_has_sha256 "${WORK_DIR}/githubcli.gpg" "$GH_KEYRING_SHA256"; then
+        warn "GitHub's signing key does not have the SHA-256 GitHub publishes for it; the GitHub CLI will not be installed. The README shows how to install it later."
+        return 0
+    fi
+    GH_KEY_READY=1
 }
 
 # ---------------------------------------------------------
@@ -571,7 +603,35 @@ check_chrome_as_agent() {
 }
 
 # ---------------------------------------------------------
-# Step 8: Firewall: no public HTTP/HTTPS
+# Step 8: The GitHub CLI
+# ---------------------------------------------------------
+
+render_gh_sources() {
+    printf '%s\n' "$AGENT_MANAGED_HEADER" \
+        "deb [arch=$1 signed-by=${GH_KEYRING}] ${GH_REPO} stable main"
+}
+
+# Installs gh from GitHub's package repository, as GitHub's install guide
+# does, so apt keeps it current. A system path that stays the same across
+# updates matters here: `gh auth setup-git` writes gh's path into git's
+# config. The agent logs gh in later, with a token of the user's choosing.
+# Without gh, the repository and key go, so apt keeps working.
+install_gh() {
+    ((GH_KEY_READY == 1)) || return 0
+    log "Installing the GitHub CLI"
+    install -d -m 0755 /etc/apt/keyrings
+    write_managed_file "$GH_KEYRING" 0644 root:root <"${WORK_DIR}/githubcli.gpg"
+    write_managed_file "$GH_SOURCES" 0644 root:root < <(render_gh_sources "$(dpkg --print-architecture)")
+    if apt_get update && apt_get install gh && [[ -x $GH_BIN ]]; then
+        GH_STATUS="installed"
+    else
+        warn "The GitHub CLI could not be installed. The README shows how to install it later."
+        rm -f "$GH_SOURCES" "$GH_KEYRING"
+    fi
+}
+
+# ---------------------------------------------------------
+# Step 9: Firewall: no public HTTP/HTTPS
 # ---------------------------------------------------------
 
 # Tailnet traffic is accepted by Tailscale's own rules before UFW sees it, so
@@ -587,7 +647,7 @@ close_public_web_ports() {
 }
 
 # ---------------------------------------------------------
-# Step 9: Check the agent's boundaries
+# Step 10: Check the agent's boundaries
 # ---------------------------------------------------------
 
 verify_agent_boundaries() {
@@ -621,7 +681,7 @@ verify_agent_boundaries() {
 }
 
 # ---------------------------------------------------------
-# Step 10: The agent tools installer
+# Step 11: The agent tools installer
 # ---------------------------------------------------------
 
 # Copies install-agent-tools.sh to /usr/local/bin, so the agent can install and
@@ -640,7 +700,7 @@ install_agent_tools_script() {
 }
 
 # ---------------------------------------------------------
-# Step 11: Files for the agent's home
+# Step 12: Files for the agent's home
 # ---------------------------------------------------------
 
 # Prints the regular files under $1, relative to it and sorted, one per line.
@@ -688,7 +748,7 @@ link_agent_notes() {
 }
 
 # ---------------------------------------------------------
-# Step 12: Summary (the reboot is left to you)
+# Step 13: Summary (the reboot is left to you)
 # ---------------------------------------------------------
 
 print_agent_summary() {
@@ -721,6 +781,10 @@ print_agent_summary() {
     echo "            Limits: MemoryMax=${AGENT_MEMORY_MAX} CPUQuota=${AGENT_CPU_QUOTA} TasksMax=${AGENT_TASKS_MAX}"
     echo "  Docker:   rootful daemon and containerd disabled; ${AGENT_USER} has rootless Docker."
     echo "  Browser:  Google Chrome for agent-browser: ${CHROME_STATUS}."
+    echo "  GitHub:   GitHub CLI (gh): ${GH_STATUS}."
+    if [[ $GH_STATUS == installed ]]; then
+        echo "            Log it in as ${AGENT_USER} with a fine-grained token, as the README shows."
+    fi
     echo "  Firewall: public: TCP ${SSH_PORT} only. HTTP and HTTPS are closed."
     echo "  Cloud:    allow TCP port ${SSH_PORT} in your provider's firewall if it has one."
     echo "  Reboot:   ${reboot}. Reboot when convenient, after checking access."
@@ -744,7 +808,7 @@ agent_main() {
     require_root
     check_os
     check_tools apt-get apt-cache curl od systemctl loginctl getent useradd usermod runuser install nproc sysctl \
-        hostnamectl uname awk find dpkg timeout
+        hostnamectl uname awk find dpkg timeout sha256sum cut
     check_fresh_server
     check_agent_fresh
     WORK_DIR=$(mktemp -d)
@@ -752,6 +816,7 @@ agent_main() {
     resolve_agent_inputs
     prefetch_tailscale_key
     prefetch_chrome_key
+    prefetch_gh_key
 
     run_harden
     check_tools jq ufw
@@ -768,6 +833,7 @@ agent_main() {
     setup_rootless_docker
     install_chrome
     check_chrome_as_agent
+    install_gh
     close_public_web_ports
     verify_agent_boundaries
     install_agent_tools_script
