@@ -616,6 +616,11 @@ print_tools_summary() {
     if tool_installed claude || tool_installed codex; then
         echo "  Login:  once, if not done yet: run claude, and codex login --device-auth."
     fi
+    # Codex runs a hook only once it is trusted, and asks again when one changes.
+    if tool_installed codex && { tool_installed rtk || tool_installed beads; }; then
+        echo "  Hooks:  start codex and trust the hooks added here when it shows Hooks need"
+        echo "          review. Codex runs no hook you haven't trusted."
+    fi
     if ((CONTEXT7_KEYLESS == 1)); then
         echo "  Key:    context7 runs without an API key, at low rate limits. To add a free key"
         echo "          from context7.com/dashboard: install-agent-tools --only context7 --update"

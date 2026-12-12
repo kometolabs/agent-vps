@@ -80,7 +80,7 @@ clashes=$(comm -12 <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functio
 check_eq "no function shares a name with harden.sh, which is loaded on top" "" "$clashes"
 # These tests load all three scripts into one shell, next to their own helpers.
 test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
-    calls_in_order fake_download installer_env in_fake_home is_known_tool | sort)
+    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with | sort)
 clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
     <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
 check_eq "install-agent-tools.sh shares no function name with the other scripts or these tests" "" "$clashes"
@@ -487,6 +487,19 @@ echo "# Beads"
 check_eq "beads installs bd" bd "$(tool_command beads)"
 check_eq "selects the agents and rtk before beads" $'claude\ncodex\nrtk\nbeads' "$(select_tools beads,rtk,codex,claude)"
 check "turns off bd's usage metrics right after installing it" grep -q 'bd metrics off' <<<"$(declare -f install_beads)"
+# The summary, with the given tools installed and nothing else to report.
+summary_with() {
+    (
+        installed=" $* "
+        tool_installed() { [[ $installed == *" $1 "* ]]; }
+        TOOLS_RESULTS=() TOOLS_FAILED=() LOCAL_BIN_ON_PATH=1 CONTEXT7_KEYLESS=0
+        print_tools_summary
+    )
+}
+check "the summary asks to trust Beads' hooks in Codex" grep -q 'Hooks need' <<<"$(summary_with codex beads)"
+check "the summary asks to trust rtk's hooks in Codex" grep -q 'Hooks need' <<<"$(summary_with codex rtk)"
+check_not "the summary asks nothing of Codex without hooks" grep -q 'Hooks need' <<<"$(summary_with claude codex)"
+check_not "the summary asks nothing without Codex" grep -q 'Hooks need' <<<"$(summary_with claude rtk beads)"
 
 if command -v jq >/dev/null 2>&1; then
     printf '%s\n' '{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"bd prime --hook-json"}]}]}}' \

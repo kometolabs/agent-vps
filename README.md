@@ -196,7 +196,7 @@ curl -fsSL https://chatgpt.com/codex/install.sh | sh
 
 Log in once:
 
-- Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back.
+- Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back. The first time you start `claude` in a folder, it asks whether you trust it; until you do, it runs no hooks there, rtk's and Beads' included.
 - Codex: run `codex login --device-auth` and follow the device code flow. Then start `codex`: it shows **Hooks need review** for the hooks `install-agent-tools` added to `~/.codex/hooks.json` (rtk's and Beads'). Choose **Review hooks** to look at them, or **Trust all and continue**. Codex runs no hook you haven't trusted, so without this rtk and Beads don't work in Codex. A hook that changes later, for example with a new bd release, asks again.
 
 Their tokens stay in `agent`'s home. Run agents directly in herdr terminals, not inside tmux, so herdr can see their status.
