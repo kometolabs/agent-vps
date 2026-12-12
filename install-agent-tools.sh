@@ -2,21 +2,22 @@
 
 #
 # Installs the coding agent tools for the agent account: Claude Code, Codex,
-# rtk, herdr-core (hc), mise with Node LTS and uv, and agent-browser, and registers
-# the context7 MCP server with the agents. Each comes from its vendor's
-# official installer or package and lands in the account's home, without sudo.
-# Optional: the tools can also be installed by hand, as the README shows.
+# rtk, Beads (bd), herdr-core (hc), mise with Node LTS and uv, and
+# agent-browser, and registers the context7 MCP server with the agents. Each
+# comes from its vendor's official installer or package and lands in the
+# account's home, without sudo. Optional: the tools can also be installed by
+# hand, as the README shows.
 #
-# Usage: install-agent-tools [--only claude,codex,rtk,herdr,mise,agent-browser,context7] [--update]
+# Usage: install-agent-tools [--only claude,codex,rtk,beads,herdr,mise,agent-browser,context7] [--update]
 #    or: install-agent-tools --list
 #
 # Run it as the agent account, for example in a herdr terminal, never as root
 # or an administrator: the installers run with the account's access, and so do
 # the agents they install. Tools already installed are skipped; --update runs
-# their installers again. Selecting rtk also hooks it into Claude Code and
-# Codex, when they are installed. context7 asks for an optional API key, or
-# reads CONTEXT7_API_KEY. Logging in to Claude Code and Codex stays manual
-# (see the README).
+# their installers again. Selecting rtk or beads also hooks it into Claude
+# Code and Codex, when they are installed. context7 asks for an optional API
+# key, or reads CONTEXT7_API_KEY. Logging in to Claude Code and Codex stays
+# manual (see the README).
 #
 # setup-agent-server.sh copies this script to /usr/local/bin/install-agent-tools.
 # It also runs on its own: bash install-agent-tools.sh
@@ -29,12 +30,16 @@
 # line, so a truncated download runs nothing.
 #
 
-# Agents come before rtk and context7, which hook into them, and mise before
-# agent-browser, which runs on its Node.
-readonly -a AGENT_TOOLS=(claude codex rtk herdr mise agent-browser context7)
+# Agents come before rtk, beads and context7, which hook into them, and mise
+# before agent-browser, which runs on its Node.
+readonly -a AGENT_TOOLS=(claude codex rtk beads herdr mise agent-browser context7)
 readonly CLAUDE_INSTALLER_URL="https://claude.ai/install.sh"
 readonly CODEX_INSTALLER_URL="https://chatgpt.com/codex/install.sh"
 readonly RTK_INSTALLER_URL="https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh"
+readonly BEADS_INSTALLER_URL="https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh"
+# Beads' rules for Claude Code, in ~/.claude and imported from CLAUDE.md there
+# with one line, as rtk does with its RTK.md.
+readonly BEADS_NOTES="BEADS.md"
 readonly HERDR_INSTALLER_URL="https://releases.herdr.dev/core/install.sh"
 readonly MISE_INSTALLER_URL="https://mise.run"
 readonly MISE_NODE="node@lts"
@@ -110,6 +115,7 @@ tool_command() {
         claude) echo claude ;;
         codex) echo codex ;;
         rtk) echo rtk ;;
+        beads) echo bd ;;
         herdr) echo hc ;;
         mise) echo mise ;;
         agent-browser) echo agent-browser ;;
@@ -280,6 +286,20 @@ install_codex() { run_installer codex "$CODEX_INSTALLER_URL" sh CODEX_NON_INTERA
 
 install_rtk() { run_installer rtk "$RTK_INSTALLER_URL" sh; }
 
+# Beads (bd) is an issue tracker for agents. Its installer checks the
+# release's checksum and puts bd in ~/.local/bin, as /usr/local/bin is not
+# writable here. bd's usage metrics are on until turned off, so turning them
+# off is the first thing bd runs (`bd metrics on` opts in later); it also
+# shows that this release starts on this server's CPU.
+install_beads() {
+    run_installer beads "$BEADS_INSTALLER_URL" bash || return 1
+    hash -r
+    if ! bd metrics off </dev/null >/dev/null; then
+        tools_warn "bd was installed but does not run here; see its error above."
+        return 1
+    fi
+}
+
 # On an update, the installer swaps hc the planned way, so herdr's terminals
 # and the agents in them keep running.
 install_herdr() { run_installer herdr "$HERDR_INSTALLER_URL" sh; }
@@ -331,7 +351,9 @@ install_agent_browser() {
 
 validate_context7_key() { [[ $1 =~ ^[A-Za-z0-9._-]{8,}$ ]]; }
 
-codex_config_file() { printf '%s/config.toml' "${CODEX_HOME:-${HOME}/.codex}"; }
+codex_dir() { printf '%s' "${CODEX_HOME:-${HOME}/.codex}"; }
+
+codex_config_file() { printf '%s/config.toml' "$(codex_dir)"; }
 
 # Prints Codex's config table for context7, with the API key in $1 if any.
 render_codex_context7() {
@@ -432,6 +454,136 @@ hook_rtk() {
     return "$status"
 }
 
+# Runs bd with $1 as its home and $1/project as the current folder, so what
+# `bd setup` writes lands there and nothing in the real home changes. bd's
+# own `--global` setups write Beads' whole section into the agents'
+# instruction files (bd 1.3.4 even writes Claude Code's into CLAUDE.md in the
+# current folder), so they run here and the Beads hooks take what they need.
+bd_in_scratch_home() {
+    local scratch=$1
+    shift
+    mkdir -p "${scratch}/project" "${scratch}/.claude" "${scratch}/.codex" || return 1
+    (cd "${scratch}/project" && env -u CODEX_HOME HOME="$scratch" XDG_CONFIG_HOME="${scratch}/.config" \
+        XDG_DATA_HOME="${scratch}/.local/share" XDG_STATE_HOME="${scratch}/.local/state" \
+        XDG_CACHE_HOME="${scratch}/.cache" bd "$@" </dev/null)
+}
+
+# Prints the Beads section, which `bd setup` marks with BEGIN and END BEADS
+# INTEGRATION comments, from the first of the files given that has one.
+beads_section() {
+    local file
+    for file in "$@"; do
+        if [[ -f $file ]] && grep -q '^<!-- BEGIN BEADS INTEGRATION' "$file"; then
+            sed -n '/^<!-- BEGIN BEADS INTEGRATION/,/^<!-- END BEADS INTEGRATION -->/p' "$file"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Reads an agent's hooks file (Claude Code's settings.json or Codex's
+# hooks.json) on stdin and prints it with the hooks of $1, the same kind of
+# file from `bd setup`, added. Hooks that already run bd are dropped first, so
+# an update leaves only the current ones; everything else is kept.
+merge_beads_hooks() {
+    jq --slurpfile beads "$1" '
+        def runs_bd: any(.hooks[]?; (.command // "") | test("(^|/)bd\\s"));
+        .hooks = ((.hooks // {}) | map_values(map(select(runs_bd | not))) | with_entries(select(.value != [])))
+        | reduce (($beads[0].hooks // {}) | to_entries[]) as $event (.; .hooks[$event.key] += $event.value)
+    '
+}
+
+# Adds the hooks in $2 to the hooks file $1, which is created if missing, and
+# replaced in one step, keeping its permissions, if not.
+add_beads_hooks() {
+    local target merged
+    target=$(readlink -f -- "$1") || return 1
+    merged=$(mktemp "${target}.XXXXXX") || return 1
+    if ! { if [[ -s $target ]]; then cat -- "$target"; else echo '{}'; fi; } | merge_beads_hooks "$2" >"$merged"; then
+        rm -f -- "$merged"
+        tools_warn "Could not add bd's hooks to ${target}."
+        return 1
+    fi
+    if [[ -e $target ]]; then
+        chmod --reference="$target" -- "$merged"
+    fi
+    mv -f -- "$merged" "$target"
+}
+
+# Adds the line that imports BEADS.md to the CLAUDE.md at $1, once.
+import_beads_notes() {
+    if grep -qxF "@${BEADS_NOTES}" "$1" 2>/dev/null; then
+        return 0
+    fi
+    if [[ -s $1 ]]; then
+        printf '\n' >>"$1"
+    fi
+    printf '@%s\n' "$BEADS_NOTES" >>"$1"
+}
+
+# Claude Code gets bd's SessionStart hook, which runs `bd prime` for Beads'
+# workflow in projects that use Beads, and Beads' rules in ~/.claude/BEADS.md,
+# imported from ~/.claude/CLAUDE.md. Both are rewritten from the bd installed
+# on every run, so edits to BEADS.md don't last.
+hook_beads_claude() {
+    local scratch=$1 dir="${HOME}/.claude" section
+    bd_in_scratch_home "$scratch" setup claude --global >/dev/null || return 1
+    if [[ ! -f ${scratch}/.claude/settings.json ]] \
+        || ! section=$(beads_section "${scratch}/project/CLAUDE.md" "${scratch}/.claude/CLAUDE.md"); then
+        tools_warn "bd setup claude wrote no hook or no Beads section."
+        return 1
+    fi
+    mkdir -p "$dir" || return 1
+    add_beads_hooks "${dir}/settings.json" "${scratch}/.claude/settings.json" || return 1
+    printf '%s\n' \
+        "<!-- Written by install-agent-tools from bd setup claude; install-agent-tools --only beads writes it again. -->" \
+        "$section" >"${dir}/${BEADS_NOTES}" || return 1
+    import_beads_notes "${dir}/CLAUDE.md"
+}
+
+# Codex gets bd's lifecycle hooks, which load `bd prime` in projects that use
+# Beads at session start and after compaction, and bd's Beads skill in
+# ~/.agents/skills. Its AGENTS.md is left alone: Codex can't import a file
+# from it, and the hooks and skill already bring Beads' rules.
+hook_beads_codex() {
+    local scratch=$1 dir skills="${HOME}/.agents/skills"
+    dir=$(codex_dir)
+    bd_in_scratch_home "$scratch" setup codex --global >/dev/null || return 1
+    if [[ ! -f ${scratch}/.codex/hooks.json || ! -f ${scratch}/.agents/skills/beads/SKILL.md ]]; then
+        tools_warn "bd setup codex wrote no hooks or no skill."
+        return 1
+    fi
+    mkdir -p "$dir" "$skills" || return 1
+    add_beads_hooks "${dir}/hooks.json" "${scratch}/.codex/hooks.json" || return 1
+    rm -rf -- "${skills}/beads" && cp -R -- "${scratch}/.agents/skills/beads" "${skills}/"
+}
+
+# Hooks Beads into the agents that are installed, as rtk is, on every run.
+# bd's usage metrics are turned off in the real home, as rtk's telemetry is,
+# and in the scratch home before `bd setup` runs there. Adding bd's hooks to
+# the agents' files needs jq, which harden.sh installs.
+hook_beads() {
+    local status=0 scratch="${TOOLS_WORK_DIR}/beads-home"
+    bd metrics off </dev/null >/dev/null || tools_warn "Could not turn off bd's usage metrics; run bd metrics off."
+    if ! tool_installed claude && ! tool_installed codex; then
+        return 0
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        tools_warn "Hooking Beads into the agents needs jq, which is not installed."
+        return 1
+    fi
+    bd_in_scratch_home "$scratch" metrics off >/dev/null || return 1
+    if tool_installed claude; then
+        tools_log "Hooking Beads into Claude Code"
+        hook_beads_claude "$scratch" || status=1
+    fi
+    if tool_installed codex; then
+        tools_log "Hooking Beads into Codex"
+        hook_beads_codex "$scratch" || status=1
+    fi
+    return "$status"
+}
+
 install_selected_tools() {
     local tool outcome
     for tool in "${TOOLS_SELECTED[@]}"; do
@@ -453,12 +605,12 @@ install_selected_tools() {
                 continue
             fi
         fi
-        if [[ $tool == rtk ]]; then
-            if hook_rtk; then
-                TOOLS_RESULTS+=("rtk hooks: in place for the installed agents")
+        if [[ $tool == rtk || $tool == beads ]]; then
+            if "hook_${tool}"; then
+                TOOLS_RESULTS+=("${tool} hooks: in place for the installed agents")
             else
-                TOOLS_RESULTS+=("rtk hooks: FAILED")
-                TOOLS_FAILED+=("rtk hooks")
+                TOOLS_RESULTS+=("${tool} hooks: FAILED")
+                TOOLS_FAILED+=("${tool} hooks")
             fi
         fi
     done

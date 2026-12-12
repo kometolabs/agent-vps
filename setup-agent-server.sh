@@ -707,8 +707,8 @@ print_agent_summary() {
     echo "            Tailscale SSH as ${AGENT_USER} only and limits which ports your devices reach."
     echo "  herdr:    add the machine as ${AGENT_USER}@${name} (Tailscale SSH, no key needed)."
     if ((AGENT_TOOLS_INSTALLED == 1)); then
-        echo "  Tools:    as ${AGENT_USER}, run install-agent-tools for Claude Code, Codex, rtk, herdr-core,"
-        echo "            mise, agent-browser and the context7 MCP server."
+        echo "  Tools:    as ${AGENT_USER}, run install-agent-tools for Claude Code, Codex, rtk, Beads,"
+        echo "            herdr-core, mise, agent-browser and the context7 MCP server."
     fi
     if ((AGENT_NOTES_INSTALLED == 1)); then
         echo "  Notes:    ${AGENT_HOME}/${AGENT_NOTES} tells every agent what this server offers."

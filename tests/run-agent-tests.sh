@@ -481,6 +481,119 @@ else
     echo "skip python3 with tomllib is not installed"
 fi
 check_not "has no header without a key" grep -q http_headers <<<"$(render_codex_context7 "")"
+check_eq "finds Codex's folder in CODEX_HOME" /opt/codex "$(CODEX_HOME=/opt/codex codex_dir)"
+
+echo "# Beads"
+check_eq "beads installs bd" bd "$(tool_command beads)"
+check_eq "selects the agents and rtk before beads" $'claude\ncodex\nrtk\nbeads' "$(select_tools beads,rtk,codex,claude)"
+check "turns off bd's usage metrics right after installing it" grep -q 'bd metrics off' <<<"$(declare -f install_beads)"
+
+section=$'<!-- BEGIN BEADS INTEGRATION v:1 -->\n## Beads\n<!-- END BEADS INTEGRATION -->'
+printf '# Project\n\n%s\n\n## Build\n' "$section" >"${TMP}/with_section.md"
+printf '# Project\n' >"${TMP}/without_section.md"
+check_eq "takes only the Beads section, from the first file that has one" "$section" \
+    "$(beads_section "${TMP}/without_section.md" "${TMP}/missing.md" "${TMP}/with_section.md")"
+check_not "finds no Beads section in files without one" beads_section "${TMP}/without_section.md" "${TMP}/missing.md"
+
+mkdir -p "${TMP}/notes_home"
+printf '@~/AGENTS.md\n' >"${TMP}/notes_home/CLAUDE.md"
+import_beads_notes "${TMP}/notes_home/CLAUDE.md"
+import_beads_notes "${TMP}/notes_home/CLAUDE.md"
+check_eq "imports BEADS.md once, after what CLAUDE.md had" $'@~/AGENTS.md\n\n@BEADS.md' "$(cat "${TMP}/notes_home/CLAUDE.md")"
+import_beads_notes "${TMP}/notes_home/NEW.md"
+check_eq "starts a missing CLAUDE.md with the import" "@BEADS.md" "$(cat "${TMP}/notes_home/NEW.md")"
+
+if command -v jq >/dev/null 2>&1; then
+    printf '%s\n' '{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"bd prime --hook-json"}]}]}}' \
+        >"${TMP}/bd_hooks.json"
+    printf '%s\n' '{"model":"opus","hooks":{
+        "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook claude"}]}],
+        "SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"bd prime"}]},
+                        {"matcher":"","hooks":[{"type":"command","command":"echo hi"}]}],
+        "Stop":[{"hooks":[{"type":"command","command":"/home/agent/.local/bin/bd sync"}]}]}}' >"${TMP}/settings.json"
+    merged=$(merge_beads_hooks "${TMP}/bd_hooks.json" <"${TMP}/settings.json")
+    check_eq "keeps the other settings" opus "$(jq -r .model <<<"$merged")"
+    check_eq "keeps other tools' hooks" "rtk hook claude" "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' <<<"$merged")"
+    check_eq "replaces hooks that ran bd with bd's current ones" "echo hi|bd prime --hook-json" \
+        "$(jq -r '[.hooks.SessionStart[].hooks[].command] | join("|")' <<<"$merged")"
+    check_eq "drops events left without hooks" null "$(jq -c .hooks.Stop <<<"$merged")"
+    check_eq "adds bd's hooks once however often it runs" 1 \
+        "$(merge_beads_hooks "${TMP}/bd_hooks.json" <<<"$merged" | jq '[.hooks[][].hooks[] | select(.command | test("bd "))] | length')"
+    check_eq "adds bd's hooks to a file without hooks" "bd prime --hook-json" \
+        "$(echo '{}' | merge_beads_hooks "${TMP}/bd_hooks.json" | jq -r '.hooks.SessionStart[0].hooks[0].command')"
+    chmod 0600 "${TMP}/settings.json"
+    add_beads_hooks "${TMP}/settings.json" "${TMP}/bd_hooks.json"
+    check_eq "keeps the hooks file's permissions" 600 "$(stat -c %a "${TMP}/settings.json")"
+    add_beads_hooks "${TMP}/new_hooks.json" "${TMP}/bd_hooks.json"
+    check_eq "creates a missing hooks file" "bd prime --hook-json" \
+        "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "${TMP}/new_hooks.json")"
+
+    # A stand-in for bd that writes what `bd setup` 1.3.4 writes, where it
+    # writes it: Claude Code's section into CLAUDE.md in the current folder.
+    beads_stubs="${TMP}/beads_stubs"
+    mkdir -p "$beads_stubs"
+    cat >"${beads_stubs}/bd" <<'EOF'
+#!/bin/sh
+printf '%s|%s\n' "$HOME" "$*" >>"$BD_LOG"
+section='<!-- BEGIN BEADS INTEGRATION v:1 -->
+## Beads
+<!-- END BEADS INTEGRATION -->'
+case "$*" in
+    "setup claude --global")
+        mkdir -p "$HOME/.claude"
+        printf '%s\n' '{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"bd prime --hook-json"}]}]}}' \
+            >"$HOME/.claude/settings.json"
+        printf '# Project\n%s\n' "$section" >CLAUDE.md
+        ;;
+    "setup codex --global")
+        mkdir -p "$HOME/.codex" "$HOME/.agents/skills/beads"
+        printf '%s\n' '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"bd codex-hook SessionStart"}]}]}}' \
+            >"$HOME/.codex/hooks.json"
+        printf 'skill\n' >"$HOME/.agents/skills/beads/SKILL.md"
+        printf '%s\n' "$section" >>"$HOME/.codex/AGENTS.md"
+        ;;
+esac
+EOF
+    chmod +x "${beads_stubs}/bd"
+    beads_home="${TMP}/beads_home"
+    mkdir -p "${beads_home}/.claude" "${beads_home}/.codex"
+    printf 'notes\n' >"${beads_home}/AGENTS.md"
+    ln -s ../AGENTS.md "${beads_home}/.codex/AGENTS.md"
+    printf '@~/AGENTS.md\n' >"${beads_home}/.claude/CLAUDE.md"
+    printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook claude"}]}]}}' \
+        >"${beads_home}/.claude/settings.json"
+    export BD_LOG="${TMP}/bd.log"
+    beads_status=""
+    for _ in 1 2; do
+        (
+            HOME=$beads_home
+            PATH="${beads_stubs}:${stubs}:/usr/bin:/bin"
+            unset CODEX_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+            TOOLS_WORK_DIR=$(mktemp -d -p "$TMP")
+            cd "$HOME" && hook_beads >/dev/null 2>&1
+        )
+        beads_status+="$? "
+    done
+    check_eq "hooks Beads into both agents, twice" "0 0 " "$beads_status"
+    check_eq "turns off bd's usage metrics in the agent's home first" "${beads_home}|metrics off" "$(head -n 1 "$BD_LOG")"
+    check_eq "turns them off in the scratch home before bd setup runs there" "metrics off" \
+        "$(grep -v "^${beads_home}|" "$BD_LOG" | head -n 1 | cut -d'|' -f2)"
+    check_not "leaves no CLAUDE.md in the agent's home" test -e "${beads_home}/CLAUDE.md"
+    check_eq "keeps rtk's hook" "rtk hook claude" \
+        "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${beads_home}/.claude/settings.json")"
+    check_eq "adds bd's SessionStart hook for Claude Code once" "bd prime --hook-json" \
+        "$(jq -r '[.hooks.SessionStart[].hooks[].command] | join("|")' "${beads_home}/.claude/settings.json")"
+    check "writes Beads' section to ~/.claude/BEADS.md" grep -q '^## Beads$' "${beads_home}/.claude/BEADS.md"
+    check_eq "imports it from ~/.claude/CLAUDE.md once" $'@~/AGENTS.md\n\n@BEADS.md' "$(cat "${beads_home}/.claude/CLAUDE.md")"
+    check "keeps ~/.codex/AGENTS.md a link" test -L "${beads_home}/.codex/AGENTS.md"
+    check_eq "adds nothing to the agents' notes" notes "$(cat "${beads_home}/AGENTS.md")"
+    check_eq "adds bd's hooks for Codex once" "bd codex-hook SessionStart" \
+        "$(jq -r '[.hooks.SessionStart[].hooks[].command] | join("|")' "${beads_home}/.codex/hooks.json")"
+    check "installs bd's Beads skill" test -f "${beads_home}/.agents/skills/beads/SKILL.md"
+    unset BD_LOG
+else
+    echo "skip jq is not installed"
+fi
 
 echo
 if ((FAILURES > 0)); then

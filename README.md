@@ -172,14 +172,17 @@ herdr terminals have the full user session environment. A plain `ssh agent@<serv
 In a terminal on the server as `agent`, for example a herdr terminal:
 
 ```bash
-install-agent-tools                       # Claude Code, Codex, rtk, herdr-core, mise, agent-browser, context7
+install-agent-tools                       # Claude Code, Codex, rtk, Beads, herdr-core, mise, agent-browser, context7
 install-agent-tools --only claude,codex   # or just some of them
 install-agent-tools --list                # what is installed
 install-agent-tools --update              # later: run the installers again
 ```
 
-Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. [rtk](https://github.com/rtk-ai/rtk) compresses the output of the commands agents run, to save tokens; installing it also hooks it into Claude Code and Codex. Leave it out with `--only claude,codex,herdr,mise,agent-browser,context7` if you don't want that. Claude Code and Codex also update themselves.
+Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. [rtk](https://github.com/rtk-ai/rtk) compresses the output of the commands agents run, to save tokens; installing it also hooks it into Claude Code and Codex. Leave it out with `--only claude,codex,beads,herdr,mise,agent-browser,context7` if you don't want that. Claude Code and Codex also update themselves.
 
+- [Beads](https://github.com/gastownhall/beads) (`bd`) is an issue tracker for agents, kept in each project's `.beads/`. Every run hooks it into the installed agents, as rtk is, without putting Beads' section into their instruction files. Claude Code gets bd's `SessionStart` hook, which loads Beads' workflow (`bd prime`) in projects that use it, and Beads' rules in `~/.claude/BEADS.md`, imported from `~/.claude/CLAUDE.md` with one `@BEADS.md` line. Codex gets bd's hooks in `~/.codex/hooks.json` and its Beads skill in `~/.agents/skills/beads`; Codex can't import files, so `AGENTS.md` stays as it is. `bd setup --global` isn't used for this: it writes the whole section into the instruction files. bd's anonymous usage metrics are turned off; `bd metrics on` turns them back on. `~/AGENTS.md` tells the agents to start Beads in a project with `bd init --skip-agents`, which leaves the project's `AGENTS.md` alone too.
+
+  bd 1.4.0's amd64 release only starts on CPUs with x86-64-v3 (AVX2), unlike 1.3.4. This is a regression from C code its build links in ([#8779](https://github.com/gastownhall/beads/issues/8779)), not a choice by the Beads maintainers. Most current servers have v3, but some virtual machines hide it, such as Proxmox's default CPU type. `ld.so --help | grep x86-64-v3` shows `supported` when the server has it. Without it, `install-agent-tools` reports beads as FAILED rather than leaving a `bd` that doesn't start; run `install-agent-tools --only beads --update` once a fixed release is out.
 - [mise](https://mise.jdx.dev) installs language runtimes and CLI tools per user and per project, without sudo: Node, Python, Go and more. Node LTS and [uv](https://docs.astral.sh/uv/) become the defaults, and `~/.bashrc` gets mise's activation line, so a terminal opened afterwards has the versions each project asks for. `~/AGENTS.md` tells the agents to pin a project's versions with `mise use`.
 - [agent-browser](https://agent-browser.dev) lets agents open, click through and screenshot pages. It is installed with mise's Node into `~/.local`, as its native binary, so it runs without Node on PATH. It drives the system Google Chrome from the setup script; `agent-browser install` would download a Chrome that can't start its sandbox here.
 - [context7](https://context7.com) is a hosted MCP server with current library docs, registered with Claude Code and Codex. It works without an account at low rate limits, which every agent on the server shares. For higher limits, sign up at [context7.com/dashboard](https://context7.com/dashboard?tab=settings), create a free API key, and paste it when `install-agent-tools` asks; Enter skips it. To add or change the key later: `install-agent-tools --only context7 --update`.
@@ -194,7 +197,7 @@ curl -fsSL https://chatgpt.com/codex/install.sh | sh
 Log in once:
 
 - Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back.
-- Codex: run `codex login --device-auth` and follow the device code flow.
+- Codex: run `codex login --device-auth` and follow the device code flow. Then start `codex`: it shows **Hooks need review** for the hooks `install-agent-tools` added to `~/.codex/hooks.json` (rtk's and Beads'). Choose **Review hooks** to look at them, or **Trust all and continue**. Codex runs no hook you haven't trusted, so without this rtk and Beads don't work in Codex. A hook that changes later, for example with a new bd release, asks again.
 
 Their tokens stay in `agent`'s home. Run agents directly in herdr terminals, not inside tmux, so herdr can see their status.
 
