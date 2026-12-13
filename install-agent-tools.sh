@@ -14,11 +14,10 @@
 # Run it as the agent account, for example in a herdr terminal, never as root
 # or an administrator: the installers run with the account's access, and so do
 # the agents they install. Tools already installed are skipped; --update runs
-# their installers again. Selecting claude or codex also lets it work without
-# permission prompts, as the account is the sandbox. Selecting rtk or beads
-# also hooks it into Claude Code and Codex, when they are installed. context7
-# asks for an optional API key, or reads CONTEXT7_API_KEY. Logging in to
-# Claude Code and Codex stays manual (see the README).
+# their installers again. Selecting rtk or beads also hooks it into Claude
+# Code and Codex, when they are installed. context7 asks for an optional API
+# key, or reads CONTEXT7_API_KEY. Logging in to Claude Code and Codex stays
+# manual (see the README).
 #
 # setup-agent-server.sh copies this script to /usr/local/bin/install-agent-tools.
 # It also runs on its own: bash install-agent-tools.sh
@@ -432,77 +431,6 @@ install_context7() {
     return "$status"
 }
 
-# The agent account is the sandbox: no sudo, no rootful Docker, nothing of
-# app's. So both agents work without asking before each command, and Codex
-# without its own sandbox, which blocks what this server is for: dev servers
-# listening on the preview ports and the rootless Docker socket. Values set by
-# hand are kept, so an agent can be made to ask again.
-
-# Prints the top-level keys Codex's config file $1 sets, one per line: those
-# on the lines before its first table.
-codex_top_level_keys() {
-    awk '
-        /^[ \t]*\[/ { exit }
-        /^[ \t]*"?[A-Za-z0-9_-]+"?[ \t]*[.=]/ {
-            key = $0
-            sub(/^[ \t]*"?/, "", key)
-            sub(/"?[ \t]*[.=].*$/, "", key)
-            print key
-        }
-    ' "$1"
-}
-
-# Lets Codex run commands without asking and without its own sandbox: adds
-# approval_policy and sandbox_mode at the top of its config file, where TOML
-# wants top-level keys. A key already set there is kept, and so are
-# permissions chosen with default_permissions, which replaces sandbox_mode.
-set_codex_permissions() {
-    local config target updated keys="" lines=""
-    config=$(codex_config_file)
-    mkdir -p "$(dirname -- "$config")" || return 1
-    if [[ -e $config ]]; then
-        keys=$(codex_top_level_keys "$config") || return 1
-    fi
-    if ! grep -qx approval_policy <<<"$keys"; then
-        lines+=$'approval_policy = "never"\n'
-    fi
-    if ! grep -qxE 'sandbox_mode|default_permissions' <<<"$keys"; then
-        lines+=$'sandbox_mode = "danger-full-access"\n'
-    fi
-    [[ -n $lines ]] || return 0
-    lines=$'# install-agent-tools: the agent account is the sandbox (see the README).\n'$lines
-    if [[ ! -e $config ]]; then
-        printf '%s' "$lines" >"$config"
-        return
-    fi
-    target=$(readlink -f -- "$config") || return 1
-    updated=$(mktemp "${target}.XXXXXX") || return 1
-    if ! { printf '%s' "$lines"; if [[ -s $target ]]; then echo; cat -- "$target"; fi; } >"$updated"; then
-        rm -f -- "$updated"
-        tools_warn "Could not set Codex's permissions in ${config}."
-        return 1
-    fi
-    chmod --reference="$target" -- "$updated"
-    mv -f -- "$updated" "$target"
-}
-
-# Lets Claude Code work without asking, as Codex does: bypassPermissions mode
-# in its user settings, unless they set another default mode. Claude Code asks
-# once, in the first session, to accept the mode, and still runs hooks in it.
-# Needs jq, which harden.sh installs.
-set_claude_permissions() {
-    local settings="${HOME}/.claude/settings.json"
-    if ! command -v jq >/dev/null 2>&1; then
-        tools_warn "Setting Claude Code's permission mode needs jq, which is not installed."
-        return 1
-    fi
-    mkdir -p "$(dirname -- "$settings")" || return 1
-    if ! rewrite_json_file "$settings" jq '.permissions.defaultMode //= "bypassPermissions"'; then
-        tools_warn "Could not set Claude Code's permission mode in ${settings}."
-        return 1
-    fi
-}
-
 # Hooks rtk into the agents that are installed, so their shell commands run
 # through it. rtk init leaves a hook that is already registered in place.
 # rtk's telemetry is off unless opted in, but rtk init asks about it once;
@@ -764,14 +692,6 @@ install_selected_tools() {
                 continue
             fi
         fi
-        if [[ $tool == claude || $tool == codex ]]; then
-            if "set_${tool}_permissions"; then
-                TOOLS_RESULTS+=("${tool} permissions: no prompts, the account is the sandbox")
-            else
-                TOOLS_RESULTS+=("${tool} permissions: FAILED")
-                TOOLS_FAILED+=("${tool} permissions")
-            fi
-        fi
         if [[ $tool == rtk || $tool == beads ]]; then
             if "hook_${tool}"; then
                 TOOLS_RESULTS+=("${tool} hooks: in place for the installed agents")
@@ -814,11 +734,6 @@ print_tools_summary() {
     fi
     if tool_installed claude || tool_installed codex; then
         echo "  Login:  once, if not done yet: run claude, and codex login --device-auth."
-    fi
-    # Claude Code asks once before it enters bypassPermissions mode.
-    if tool_installed claude; then
-        echo "  Claude: accept Bypass Permissions mode when claude first asks; declining"
-        echo "          exits claude."
     fi
     # Codex runs a hook only once it is trusted, and asks again when one changes.
     if tool_installed codex && { tool_installed rtk || tool_installed beads; }; then
