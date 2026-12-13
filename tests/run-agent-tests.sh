@@ -739,6 +739,79 @@ else
     echo "skip jq is not installed"
 fi
 
+echo "# Permissions"
+for tool in claude codex; do
+    check "sets ${tool}'s permissions" has_function "set_${tool}_permissions"
+done
+# shellcheck disable=SC2016 # matched literally in the function's text
+check "sets the agents' permissions, installed or not" grep -q 'set_${tool}_permissions' <<<"$(declare -f install_selected_tools)"
+check "the summary says Claude Code asks once about its mode" grep -q 'Bypass Permissions' <<<"$(summary_with claude)"
+check_not "the summary says nothing of it without Claude Code" grep -q 'Bypass Permissions' <<<"$(summary_with codex)"
+
+# The top-level keys of a Codex config with the given lines, space-separated.
+top_keys() { codex_top_level_keys <(printf '%s\n' "$@") | paste -sd ' '; }
+check_eq "finds top-level keys in their forms" "model approval_policy sandbox_mode features" \
+    "$(top_keys '# approval_policy = "x"' 'model = "gpt-5"' '"approval_policy" = "never"' ' sandbox_mode="read-only"' 'features.x = true')"
+check_eq "stops at the first table" model \
+    "$(top_keys 'model = "gpt-5"' '[profiles.p]' 'approval_policy = "never"')"
+codex_perms="${TMP}/codex_perms"
+mkdir -p "$codex_perms"
+printf 'model = "gpt-5"\n\n[mcp_servers.context7]\nurl = "u"\n' >"${codex_perms}/config.toml"
+chmod 0600 "${codex_perms}/config.toml"
+CODEX_HOME=$codex_perms set_codex_permissions
+CODEX_HOME=$codex_perms set_codex_permissions
+check_eq "puts Codex's permissions at the top of its config once" \
+    $'# install-agent-tools: the agent account is the sandbox (see the README).\napproval_policy = "never"\nsandbox_mode = "danger-full-access"\n\nmodel = "gpt-5"\n\n[mcp_servers.context7]\nurl = "u"' \
+    "$(cat "${codex_perms}/config.toml")"
+check_eq "keeps the permissions of Codex's config" 600 "$(stat -c %a "${codex_perms}/config.toml")"
+if python3 -c 'import tomllib' 2>/dev/null; then
+    check_eq "leaves valid TOML with Codex's permissions at the top level" "never danger-full-access u" \
+        "$(python3 -I -c 'import sys, tomllib; c = tomllib.load(open(sys.argv[1], "rb")); print(c["approval_policy"], c["sandbox_mode"], c["mcp_servers"]["context7"]["url"])' \
+            "${codex_perms}/config.toml")"
+fi
+printf '[shell_environment_policy.set]\nBEADS_ACTOR = "codex"\n' >"${codex_perms}/config.toml"
+CODEX_HOME=$codex_perms set_codex_permissions
+check_eq "puts them above a config's first table" \
+    $'# install-agent-tools: the agent account is the sandbox (see the README).\napproval_policy = "never"\nsandbox_mode = "danger-full-access"\n\n[shell_environment_policy.set]\nBEADS_ACTOR = "codex"' \
+    "$(cat "${codex_perms}/config.toml")"
+printf 'approval_policy = "on-request"\n' >"${codex_perms}/config.toml"
+CODEX_HOME=$codex_perms set_codex_permissions
+check_eq "keeps an approval policy set by hand" 1 "$(grep -c '^approval_policy' "${codex_perms}/config.toml")"
+check "and still turns off Codex's own sandbox" grep -qx 'sandbox_mode = "danger-full-access"' "${codex_perms}/config.toml"
+printf 'default_permissions = ":workspace"\n' >"${codex_perms}/config.toml"
+CODEX_HOME=$codex_perms set_codex_permissions
+check_not "keeps permissions chosen with default_permissions" grep -q '^sandbox_mode' "${codex_perms}/config.toml"
+printf 'approval_policy = "never"\nsandbox_mode = "workspace-write"\n' >"${codex_perms}/config.toml"
+CODEX_HOME=$codex_perms set_codex_permissions
+check_eq "changes nothing when both are set by hand" $'approval_policy = "never"\nsandbox_mode = "workspace-write"' \
+    "$(cat "${codex_perms}/config.toml")"
+printf '[profiles.p]\napproval_policy = "on-request"\n' >"${codex_perms}/config.toml"
+CODEX_HOME=$codex_perms set_codex_permissions
+check "ignores a profile's approval policy" grep -qx 'approval_policy = "never"' "${codex_perms}/config.toml"
+CODEX_HOME="${TMP}/codex_perms_new" set_codex_permissions
+check "creates a missing Codex config" grep -qx 'approval_policy = "never"' "${TMP}/codex_perms_new/config.toml"
+
+if command -v jq >/dev/null 2>&1; then
+    claude_perms="${TMP}/claude_perms"
+    mkdir -p "${claude_perms}/.claude"
+    printf '%s\n' '{"model":"opus","permissions":{"allow":["Bash(ls)"]}}' >"${claude_perms}/.claude/settings.json"
+    chmod 0600 "${claude_perms}/.claude/settings.json"
+    (HOME=$claude_perms && set_claude_permissions && set_claude_permissions)
+    check_eq "puts Claude Code in bypassPermissions mode" bypassPermissions \
+        "$(jq -r .permissions.defaultMode "${claude_perms}/.claude/settings.json")"
+    check_eq "keeps Claude Code's other settings" "opus Bash(ls)" \
+        "$(jq -r '"\(.model) \(.permissions.allow[0])"' "${claude_perms}/.claude/settings.json")"
+    check_eq "keeps the permissions of Claude Code's settings" 600 "$(stat -c %a "${claude_perms}/.claude/settings.json")"
+    printf '%s\n' '{"permissions":{"defaultMode":"default"}}' >"${claude_perms}/.claude/settings.json"
+    (HOME=$claude_perms && set_claude_permissions)
+    check_eq "keeps a mode set by hand" default "$(jq -r .permissions.defaultMode "${claude_perms}/.claude/settings.json")"
+    (HOME="${TMP}/claude_perms_new" && set_claude_permissions)
+    check_eq "creates missing settings" bypassPermissions \
+        "$(jq -r .permissions.defaultMode "${TMP}/claude_perms_new/.claude/settings.json")"
+else
+    echo "skip jq is not installed"
+fi
+
 echo
 if ((FAILURES > 0)); then
     echo "${FAILURES} of ${TESTS} checks failed."
