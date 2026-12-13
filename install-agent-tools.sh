@@ -533,21 +533,98 @@ merge_beads_hooks() {
     '
 }
 
-# Adds the hooks in $2 to the hooks file $1, which is created if missing, and
-# replaced in one step, keeping its permissions, if not.
-add_beads_hooks() {
-    local target merged
+# Replaces the JSON file $1 with what the command after it prints, given the
+# file on stdin ({} when it is missing or empty). The file is created if
+# missing, and replaced in one step, keeping its permissions, if not.
+rewrite_json_file() {
+    local target updated
     target=$(readlink -f -- "$1") || return 1
-    merged=$(mktemp "${target}.XXXXXX") || return 1
-    if ! { if [[ -s $target ]]; then cat -- "$target"; else echo '{}'; fi; } | merge_beads_hooks "$2" >"$merged"; then
-        rm -f -- "$merged"
-        tools_warn "Could not add bd's hooks to ${target}."
+    shift
+    updated=$(mktemp "${target}.XXXXXX") || return 1
+    if ! { if [[ -s $target ]]; then cat -- "$target"; else echo '{}'; fi; } | "$@" >"$updated"; then
+        rm -f -- "$updated"
         return 1
     fi
     if [[ -e $target ]]; then
-        chmod --reference="$target" -- "$merged"
+        chmod --reference="$target" -- "$updated"
     fi
-    mv -f -- "$merged" "$target"
+    mv -f -- "$updated" "$target"
+}
+
+# Adds the hooks in $2 to the hooks file $1.
+add_beads_hooks() {
+    if ! rewrite_json_file "$1" merge_beads_hooks "$2"; then
+        tools_warn "Could not add bd's hooks to $1."
+        return 1
+    fi
+}
+
+# Both agents run as the same account, so bd would record both under its git
+# user.name: their claims would look alike, and `bd update --claim` would let
+# one take over an issue the other is working on as if it were its own.
+# BEADS_ACTOR gives each agent its own name in bd. Claude Code passes the env
+# of its settings file $1 to every command it runs. A BEADS_ACTOR already set
+# there is kept.
+set_claude_beads_actor() {
+    if ! rewrite_json_file "$1" jq '.env.BEADS_ACTOR //= "claude"'; then
+        tools_warn "Could not set BEADS_ACTOR in $1."
+        return 1
+    fi
+}
+
+# Prints how Codex's config file $1 sets BEADS_ACTOR in shell_environment_policy.set:
+# "set" when it does, "table" when it has a [shell_environment_policy.set]
+# table without it, "other" when it sets shell_environment_policy.set in
+# another form (inline or with dotted keys), and "none" otherwise.
+codex_beads_actor_state() {
+    awk '
+        /^[ \t]*\[/ {
+            table = $0
+            sub(/^[ \t]*\[+[ \t]*/, "", table)
+            sub(/[ \t]*\].*$/, "", table)
+            if (table == "shell_environment_policy.set") set_table = 1
+            next
+        }
+        table == "shell_environment_policy.set" && /^[ \t]*"?BEADS_ACTOR"?[ \t]*=/ { actor = 1 }
+        table == "shell_environment_policy" && /^[ \t]*"?set"?[ \t]*[.=]/ { other = 1 }
+        table == "" && /^[ \t]*"?shell_environment_policy"?[ \t]*[.=]/ { other = 1 }
+        END { print (actor ? "set" : other ? "other" : set_table ? "table" : "none") }
+    ' "$1"
+}
+
+# Gives Codex its own name in bd, as set_claude_beads_actor does for Claude
+# Code. Codex has no env setting; it adds shell_environment_policy.set from
+# its config file to the environment of the commands it runs. A BEADS_ACTOR
+# already set there is kept.
+set_codex_beads_actor() {
+    local config target state updated line='BEADS_ACTOR = "codex"'
+    config=$(codex_config_file)
+    mkdir -p "$(dirname -- "$config")" || return 1
+    state=none
+    if [[ -e $config ]]; then
+        state=$(codex_beads_actor_state "$config") || return 1
+    fi
+    case $state in
+        set) ;;
+        none) printf '\n[shell_environment_policy.set]\n%s\n' "$line" >>"$config" ;;
+        table)
+            target=$(readlink -f -- "$config") || return 1
+            updated=$(mktemp "${target}.XXXXXX") || return 1
+            if ! awk -v line="$line" '{ print }
+                !done && /^[ \t]*\[[ \t]*shell_environment_policy\.set[ \t]*\]/ { print line; done = 1 }' \
+                "$target" >"$updated"; then
+                rm -f -- "$updated"
+                tools_warn "Could not set BEADS_ACTOR in ${config}."
+                return 1
+            fi
+            chmod --reference="$target" -- "$updated"
+            mv -f -- "$updated" "$target"
+            ;;
+        *)
+            tools_warn "${config} sets shell_environment_policy.set in a form this script doesn't change; add ${line} to it."
+            return 1
+            ;;
+    esac
 }
 
 # Gives one agent Beads: bd's hooks from $2 added to its hooks file $1, and
@@ -564,10 +641,10 @@ hook_beads_into() {
 # and the same way for each, so they work alike. Each gets bd's hooks, which
 # load Beads' workflow (`bd prime`) at session start and after compaction in
 # projects that use Beads, and bd's Beads skill, which is for repositories
-# that use Beads. Their instruction files are left alone; ~/AGENTS.md, which
-# both read, says that Beads is there. bd's usage metrics are turned off, as
-# rtk's telemetry is. Adding bd's hooks to the agents' files needs jq, which
-# harden.sh installs.
+# that use Beads, and its own name in bd (BEADS_ACTOR: claude or codex). Their
+# instruction files are left alone; ~/AGENTS.md, which both read, says that
+# Beads is there. bd's usage metrics are turned off, as rtk's telemetry is.
+# Adding bd's hooks to the agents' files needs jq, which harden.sh installs.
 hook_beads() {
     local status=0 scratch="${TOOLS_WORK_DIR}/beads-home"
     bd metrics off </dev/null >/dev/null || tools_warn "Could not turn off bd's usage metrics; run bd metrics off."
@@ -583,11 +660,13 @@ hook_beads() {
         tools_log "Hooking Beads into Claude Code"
         hook_beads_into "${HOME}/.claude/settings.json" "${scratch}/.claude/settings.json" \
             "${HOME}/.claude/skills" "$scratch" || status=1
+        set_claude_beads_actor "${HOME}/.claude/settings.json" || status=1
     fi
     if tool_installed codex; then
         tools_log "Hooking Beads into Codex"
         hook_beads_into "$(codex_dir)/hooks.json" "${scratch}/.codex/hooks.json" \
             "${HOME}/.agents/skills" "$scratch" || status=1
+        set_codex_beads_actor || status=1
     fi
     return "$status"
 }

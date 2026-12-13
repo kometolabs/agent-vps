@@ -599,6 +599,47 @@ check "the summary asks to trust rtk's hooks in Codex" grep -q 'Hooks need' <<<"
 check_not "the summary asks nothing of Codex without hooks" grep -q 'Hooks need' <<<"$(summary_with claude codex)"
 check_not "the summary asks nothing without Codex" grep -q 'Hooks need' <<<"$(summary_with claude rtk beads)"
 
+# How a Codex config with the given lines sets BEADS_ACTOR.
+actor_state() { codex_beads_actor_state <(printf '%s\n' "$@"); }
+check_eq "finds no BEADS_ACTOR in a config without shell_environment_policy.set" none \
+    "$(actor_state 'model = "gpt-5"' '[shell_environment_policy]' 'inherit = "all"')"
+check_eq "ignores a BEADS_ACTOR in another table" none "$(actor_state '[mcp_servers.x.env]' 'BEADS_ACTOR = "x"')"
+check_eq "ignores a profile's shell_environment_policy" none \
+    "$(actor_state '[profiles.p.shell_environment_policy]' 'set = { FOO = "1" }')"
+check_eq "finds a [shell_environment_policy.set] table" table \
+    "$(actor_state '[ shell_environment_policy.set ] # env' 'FOO = "1"')"
+check_eq "finds a BEADS_ACTOR set in that table" set \
+    "$(actor_state '[shell_environment_policy.set]' 'FOO = "1"' '"BEADS_ACTOR" = "me"')"
+check_eq "finds an inline set" other "$(actor_state '[shell_environment_policy]' 'set = { FOO = "1" }')"
+check_eq "finds dotted keys" other "$(actor_state 'shell_environment_policy.set.FOO = "1"')"
+codex_actor="${TMP}/codex_actor"
+mkdir -p "$codex_actor"
+printf 'model = "gpt-5"\n' >"${codex_actor}/config.toml"
+CODEX_HOME=$codex_actor set_codex_beads_actor
+CODEX_HOME=$codex_actor set_codex_beads_actor
+check_eq "adds Codex's BEADS_ACTOR once, in a new table" \
+    $'model = "gpt-5"\n\n[shell_environment_policy.set]\nBEADS_ACTOR = "codex"' "$(cat "${codex_actor}/config.toml")"
+if python3 -c 'import tomllib' 2>/dev/null; then
+    check_eq "leaves valid TOML with Codex's BEADS_ACTOR" codex \
+        "$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["shell_environment_policy"]["set"]["BEADS_ACTOR"])' \
+            "${codex_actor}/config.toml")"
+fi
+printf '[shell_environment_policy.set]\nFOO = "1"\n\n[mcp_servers.context7]\nurl = "u"\n' >"${codex_actor}/config.toml"
+chmod 0600 "${codex_actor}/config.toml"
+CODEX_HOME=$codex_actor set_codex_beads_actor
+check_eq "adds Codex's BEADS_ACTOR to the table there is" \
+    $'[shell_environment_policy.set]\nBEADS_ACTOR = "codex"\nFOO = "1"\n\n[mcp_servers.context7]\nurl = "u"' \
+    "$(cat "${codex_actor}/config.toml")"
+check_eq "keeps Codex's config's permissions" 600 "$(stat -c %a "${codex_actor}/config.toml")"
+printf '[shell_environment_policy.set]\nBEADS_ACTOR = "me"\n' >"${codex_actor}/config.toml"
+CODEX_HOME=$codex_actor set_codex_beads_actor
+check_eq "keeps a BEADS_ACTOR set for Codex" $'[shell_environment_policy.set]\nBEADS_ACTOR = "me"' \
+    "$(cat "${codex_actor}/config.toml")"
+printf '[shell_environment_policy]\nset = { FOO = "1" }\n' >"${codex_actor}/config.toml"
+CODEX_HOME=$codex_actor set_codex_beads_actor 2>/dev/null
+check_eq "refuses a set in another form" 1 "$?"
+check_eq "and leaves it as it is" $'[shell_environment_policy]\nset = { FOO = "1" }' "$(cat "${codex_actor}/config.toml")"
+
 if command -v jq >/dev/null 2>&1; then
     printf '%s\n' '{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"bd prime --hook-json"}]}]}}' \
         >"${TMP}/bd_hooks.json"
@@ -623,6 +664,9 @@ if command -v jq >/dev/null 2>&1; then
     add_beads_hooks "${TMP}/new_hooks.json" "${TMP}/bd_hooks.json"
     check_eq "creates a missing hooks file" "bd prime --hook-json" \
         "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "${TMP}/new_hooks.json")"
+    printf '%s\n' '{"env":{"BEADS_ACTOR":"me"}}' >"${TMP}/actor_settings.json"
+    set_claude_beads_actor "${TMP}/actor_settings.json"
+    check_eq "keeps a BEADS_ACTOR set for Claude Code" me "$(jq -r .env.BEADS_ACTOR "${TMP}/actor_settings.json")"
 
     # A stand-in for bd that writes what `bd setup` 1.3.4 writes, where it
     # writes it: Claude Code's section into CLAUDE.md in the current folder.
@@ -688,6 +732,8 @@ EOF
     check "installs bd's Beads skill for Codex" test -f "${beads_home}/.agents/skills/beads/SKILL.md"
     check "installs the same skill for Claude Code" \
         cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.claude/skills/beads/SKILL.md"
+    check_eq "names Claude Code claude in bd" claude "$(jq -r .env.BEADS_ACTOR "${beads_home}/.claude/settings.json")"
+    check_eq "names Codex codex in bd, once" 1 "$(grep -cxF 'BEADS_ACTOR = "codex"' "${beads_home}/.codex/config.toml")"
     unset BD_LOG
 else
     echo "skip jq is not installed"
