@@ -204,12 +204,13 @@ Log in once:
   ```bash
   gh auth login --with-token     # paste the token, press Enter, then Ctrl-D
   gh auth setup-git              # git push and pull over HTTPS use gh's login
+  git config --global url."https://github.com/".insteadOf git@github.com:   # SSH URLs use HTTPS too
   git config --global user.name "Your Name"
   git config --global user.email "<your no-reply address from github.com/settings/emails>"
   gh auth status
   ```
 
-  Clone with `gh repo clone <owner>/<repo>`, which uses HTTPS. gh keeps the token in plain text in `~/.config/gh/hosts.yml`, where every agent can read it, which is why it should reach only the repositories you picked. Before it expires, create a new one and run `gh auth login --with-token` again. `~/AGENTS.md` lets agents read, commit and push, and tells them to ask before anything else that writes to GitHub, such as pull requests, issues and comments.
+  Clone with `gh repo clone <owner>/<repo>`, which uses HTTPS. `agent` has no SSH keys, so `git clone git@github.com:...`, the SSH URL GitHub's Clone button offers, would fail with `Permission denied (publickey)`; the `insteadOf` line switches such URLs to HTTPS, submodules' included. gh keeps the token in plain text in `~/.config/gh/hosts.yml`, where every agent can read it, which is why it should reach only the repositories you picked. Before it expires, create a new one and run `gh auth login --with-token` again. `~/AGENTS.md` lets agents read, commit and push, and tells them to ask before anything else that writes to GitHub, such as pull requests, issues and comments.
 
 Their tokens stay in `agent`'s home. Run agents directly in herdr terminals, not inside tmux, so herdr can see their status.
 
