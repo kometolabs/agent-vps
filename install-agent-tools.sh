@@ -2,20 +2,20 @@
 
 #
 # Installs the coding agent tools for the agent account: Claude Code, Codex,
-# rtk, Beads (bd), herdr-core (hc), mise with Node LTS and uv, and
-# agent-browser, and registers the context7 MCP server with the agents. Each
+# Beads (bd), herdr-core (hc), mise with Node LTS and uv, and agent-browser,
+# and registers the context7 MCP server with the agents. Each
 # comes from its vendor's official installer or package and lands in the
 # account's home, without sudo. Optional: the tools can also be installed by
 # hand, as the README shows.
 #
-# Usage: install-agent-tools [--only claude,codex,rtk,beads,herdr,mise,agent-browser,context7] [--update]
+# Usage: install-agent-tools [--only claude,codex,beads,herdr,mise,agent-browser,context7] [--update]
 #    or: install-agent-tools --list
 #
 # Run it as the agent account, for example in a herdr terminal, never as root
 # or an administrator: the installers run with the account's access, and so do
 # the agents they install. Tools already installed are skipped; --update runs
-# their installers again. Selecting rtk or beads also hooks it into Claude
-# Code and Codex, when they are installed. Selecting codex also writes its
+# their installers again. Selecting beads also hooks it into Claude Code
+# and Codex, when they are installed. Selecting codex also writes its
 # rules for the commands that can't run in its sandbox. context7 asks for an optional API
 # key, or reads CONTEXT7_API_KEY. Logging in to Claude Code and Codex stays
 # manual (see the README).
@@ -31,12 +31,11 @@
 # line, so a truncated download runs nothing.
 #
 
-# Agents come before rtk, beads and context7, which hook into them, and mise
+# Agents come before beads and context7, which hook into them, and mise
 # before agent-browser, which runs on its Node.
-readonly -a AGENT_TOOLS=(claude codex rtk beads herdr mise agent-browser context7)
+readonly -a AGENT_TOOLS=(claude codex beads herdr mise agent-browser context7)
 readonly CLAUDE_INSTALLER_URL="https://claude.ai/install.sh"
 readonly CODEX_INSTALLER_URL="https://chatgpt.com/codex/install.sh"
-readonly RTK_INSTALLER_URL="https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh"
 readonly BEADS_INSTALLER_URL="https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh"
 readonly HERDR_INSTALLER_URL="https://releases.herdr.dev/core/install.sh"
 readonly MISE_INSTALLER_URL="https://mise.run"
@@ -112,7 +111,6 @@ tool_command() {
     case $1 in
         claude) echo claude ;;
         codex) echo codex ;;
-        rtk) echo rtk ;;
         beads) echo bd ;;
         herdr) echo hc ;;
         mise) echo mise ;;
@@ -148,7 +146,7 @@ context7_registered() {
 }
 
 # Prints the tools named in $1, a comma-separated list, one per line and in
-# AGENT_TOOLS order, so rtk comes after the agents it hooks into. Fails on an
+# AGENT_TOOLS order, so beads comes after the agents it hooks into. Fails on an
 # empty list or an unknown or empty name.
 select_tools() {
     local tool known
@@ -281,8 +279,6 @@ install_claude() { run_installer claude "$CLAUDE_INSTALLER_URL" bash; }
 
 # CODEX_NON_INTERACTIVE skips the installer's questions.
 install_codex() { run_installer codex "$CODEX_INSTALLER_URL" sh CODEX_NON_INTERACTIVE=1; }
-
-install_rtk() { run_installer rtk "$RTK_INSTALLER_URL" sh; }
 
 # Beads (bd) is an issue tracker for agents. Its installer checks the
 # release's checksum and puts bd in ~/.local/bin, as /usr/local/bin is not
@@ -439,10 +435,8 @@ codex_rules_file() { printf '%s/rules/agent-vps.rules' "$(codex_dir)"; }
 # sockets, not even to localhost, and it keeps .git read-only, so Codex asks
 # to run each of these outside it. A rule allows every command that starts
 # with its words, so each one ends before the parts that change from run to
-# run: paths, refs, container names, browser sessions and ports. Codex writes
-# rtk's prefix only some of the time, so the commands rtk wraps get a rule
-# for each form. Codex checks the match and not_match examples when it loads
-# the file.
+# run: paths, refs, container names, browser sessions and ports. Codex checks
+# the match and not_match examples when it loads the file.
 render_codex_rules() {
     cat <<'EOF'
 # Written by install-agent-tools, which replaces this file on every run. Keep
@@ -462,11 +456,6 @@ prefix_rule(
     match = ["git worktree add --detach /tmp/review-1 main", "git worktree remove --force /tmp/review-1"],
     not_match = ["git worktree prune"],
 )
-prefix_rule(
-    pattern = ["rtk", "git", "worktree", ["add", "remove"]],
-    decision = "allow",
-    match = ["rtk git worktree add --detach -- /tmp/review-1 feature"],
-)
 
 # Remote refs: the network.
 prefix_rule(
@@ -475,22 +464,12 @@ prefix_rule(
     match = ["git ls-remote origin refs/heads/main"],
     not_match = ["git push origin main"],
 )
-prefix_rule(
-    pattern = ["rtk", "git", "ls-remote"],
-    decision = "allow",
-    match = ["rtk git ls-remote origin refs/heads/main"],
-)
 
 # Rootless Docker: its socket.
 prefix_rule(
     pattern = ["docker"],
     decision = "allow",
     match = ["docker build --tag review-1 .", "docker run --rm -p 3001:80 review-1"],
-)
-prefix_rule(
-    pattern = ["rtk", "docker"],
-    decision = "allow",
-    match = ["rtk docker ps"],
 )
 
 # agent-browser: Chrome and the app it opens.
@@ -526,66 +505,6 @@ write_codex_rules() {
     fi
     chmod 0644 -- "$updated"
     mv -f -- "$updated" "$file"
-}
-
-# Hooks rtk into the agents that are installed, so their shell commands run
-# through it. rtk init leaves a hook that is already registered in place.
-# rtk's telemetry is off unless opted in, but rtk init asks about it once;
-# recording "no" first keeps the run unattended (`rtk telemetry enable` opts in
-# later). With stdin from /dev/null, any other question rtk adds takes its
-# default instead of waiting.
-# Codex goes first: its rtk rules reach Claude Code too (see
-# claude_reads_codex_rtk), and Claude Code then gets only rtk's hook, so it
-# doesn't load the same rules twice.
-hook_rtk() {
-    local status=0
-    rtk telemetry disable </dev/null >/dev/null || tools_warn "Could not record rtk's telemetry choice; rtk init may ask."
-    if tool_installed codex; then
-        tools_log "Hooking rtk into Codex"
-        rtk init -g --codex </dev/null || status=1
-    fi
-    if tool_installed claude; then
-        tools_log "Hooking rtk into Claude Code"
-        if claude_reads_codex_rtk; then
-            if ! { rtk init -g --hook-only --auto-patch </dev/null && drop_claude_rtk_notes; }; then
-                status=1
-            fi
-        else
-            rtk init -g --auto-patch </dev/null || status=1
-        fi
-    fi
-    return "$status"
-}
-
-# Succeeds when Claude Code already reads rtk's rules for Codex. rtk init -g
-# --codex points ~/.codex/AGENTS.md at its RTK.md with an @ line, which lands
-# in ~/AGENTS.md when ~/.codex/AGENTS.md links to it, and ~/.claude/CLAUDE.md
-# imports ~/AGENTS.md, following that line too. setup-agent-server.sh wires
-# both files this way. Codex itself doesn't follow @ lines; rtk's hook does
-# its work there.
-claude_reads_codex_rtk() {
-    grep -qxF '@~/AGENTS.md' "${HOME}/.claude/CLAUDE.md" 2>/dev/null \
-        && grep -qxF "@$(codex_dir)/RTK.md" "${HOME}/AGENTS.md" 2>/dev/null
-}
-
-# Removes Claude Code's own copy of rtk's rules, which rtk init -g --auto-patch
-# wrote on earlier runs: ~/.claude/RTK.md and the @RTK.md line that imports it,
-# with the blank lines it leaves at the end of ~/.claude/CLAUDE.md. rtk init
-# --uninstall would remove rtk's hook as well.
-drop_claude_rtk_notes() {
-    local file="${HOME}/.claude/CLAUDE.md" target kept
-    rm -f -- "${HOME}/.claude/RTK.md"
-    grep -qxF '@RTK.md' "$file" 2>/dev/null || return 0
-    target=$(readlink -f -- "$file") || return 1
-    kept=$(mktemp "${target}.XXXXXX") || return 1
-    if ! awk '$0 != "@RTK.md" { lines[++n] = $0 }
-        END { while (n > 0 && lines[n] == "") n--; for (i = 1; i <= n; i++) print lines[i] }' "$target" >"$kept"; then
-        rm -f -- "$kept"
-        tools_warn "Could not remove the @RTK.md line from ${target}."
-        return 1
-    fi
-    chmod --reference="$target" -- "$kept"
-    mv -f -- "$kept" "$target"
 }
 
 # Runs bd with $1 as its home and $1/project as the current folder, so what
@@ -734,13 +653,13 @@ hook_beads_into() {
     rm -rf -- "${skills}/beads" && cp -R -- "${scratch}/.agents/skills/beads" "${skills}/"
 }
 
-# Hooks Beads into the agents that are installed, as rtk is, on every run,
-# and the same way for each, so they work alike. Each gets bd's hooks, which
+# Hooks Beads into the agents that are installed, on every run, and the
+# same way for each, so they work alike. Each gets bd's hooks, which
 # load Beads' workflow (`bd prime`) at session start and after compaction in
 # projects that use Beads, and bd's Beads skill, which is for repositories
 # that use Beads, and its own name in bd (BEADS_ACTOR: claude or codex). Their
 # instruction files are left alone; ~/AGENTS.md, which both read, says that
-# Beads is there. bd's usage metrics are turned off, as rtk's telemetry is.
+# Beads is there. bd's usage metrics are turned off.
 # Adding bd's hooks to the agents' files needs jq, which harden.sh installs.
 hook_beads() {
     local status=0 scratch="${TOOLS_WORK_DIR}/beads-home"
@@ -797,12 +716,12 @@ install_selected_tools() {
                 TOOLS_FAILED+=("codex rules")
             fi
         fi
-        if [[ $tool == rtk || $tool == beads ]]; then
-            if "hook_${tool}"; then
-                TOOLS_RESULTS+=("${tool} hooks: in place for the installed agents")
+        if [[ $tool == beads ]]; then
+            if hook_beads; then
+                TOOLS_RESULTS+=("beads hooks: in place for the installed agents")
             else
-                TOOLS_RESULTS+=("${tool} hooks: FAILED")
-                TOOLS_FAILED+=("${tool} hooks")
+                TOOLS_RESULTS+=("beads hooks: FAILED")
+                TOOLS_FAILED+=("beads hooks")
             fi
         fi
     done
@@ -841,7 +760,7 @@ print_tools_summary() {
         echo "  Login:  once, if not done yet: run claude, and codex login --device-auth."
     fi
     # Codex runs a hook only once it is trusted, and asks again when one changes.
-    if tool_installed codex && { tool_installed rtk || tool_installed beads; }; then
+    if tool_installed codex && tool_installed beads; then
         echo "  Hooks:  start codex and trust the hooks added here when it shows Hooks need"
         echo "          review. Codex runs no hook you haven't trusted."
     fi

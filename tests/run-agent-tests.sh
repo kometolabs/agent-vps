@@ -80,7 +80,7 @@ clashes=$(comm -12 <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functio
 check_eq "no function shares a name with harden.sh, which is loaded on top" "" "$clashes"
 # These tests load all three scripts into one shell, next to their own helpers.
 test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
-    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with rtk_twice gh_key_ready \
+    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with gh_key_ready \
     rules_decision | sort)
 clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
     <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
@@ -359,7 +359,7 @@ check_eq "herdr installs hc" hc "$(tool_command herdr)"
 check_eq "context7 installs no command" "" "$(tool_command context7)"
 check_not "has no command for an unknown tool" tool_command foo
 
-check_eq "selects tools in install order, agents before rtk" $'claude\ncodex\nrtk' "$(select_tools rtk,codex,claude)"
+check_eq "selects tools in install order, agents before beads" $'claude\ncodex\nbeads' "$(select_tools beads,codex,claude)"
 check_eq "selects mise before agent-browser and the agents before context7" $'claude\nmise\nagent-browser\ncontext7' \
     "$(select_tools context7,agent-browser,mise,claude)"
 check_eq "selects one tool" herdr "$(select_tools herdr)"
@@ -374,8 +374,8 @@ check_eq "does not update by default" 0 "$TOOLS_UPDATE"
 parse_tools_args --only codex,claude --update
 check_eq "reads --only" "claude codex" "${TOOLS_SELECTED[*]}"
 check_eq "reads --update" 1 "$TOOLS_UPDATE"
-parse_tools_args --only=rtk
-check_eq "reads --only=" rtk "${TOOLS_SELECTED[*]}"
+parse_tools_args --only=beads
+check_eq "reads --only=" beads "${TOOLS_SELECTED[*]}"
 for args in "--only foo" "--only" "--only=" "--bogus" "claude"; do
     # shellcheck disable=SC2086 # the arguments are split on purpose
     check_not "rejects arguments '${args}'" bash -c "AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; parse_tools_args ${args}" 2>/dev/null
@@ -531,15 +531,15 @@ if command -v codex >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
             | jq -r '.decision // "none"'
     }
     # Commands Codex asked about in real reviews, with their paths, names and
-    # ports, with and without rtk.
+    # ports.
     check_eq "allows worktrees at any path" allow \
         "$(rules_decision git worktree add --detach /tmp/app-review-4ms.3 app-4ms.3-scaffold)"
-    check_eq "allows rtk's form too" allow \
-        "$(rules_decision rtk git worktree remove -- /tmp/app-review-gl6)"
-    check_eq "allows any container" allow "$(rules_decision rtk docker run --rm app-review-053e846)"
+    check_eq "allows removing them" allow \
+        "$(rules_decision git worktree remove -- /tmp/app-review-gl6)"
+    check_eq "allows any container" allow "$(rules_decision docker run --rm app-review-053e846)"
     check_eq "allows any browser session" allow \
         "$(rules_decision agent-browser --session app-2mx-6b9c open http://127.0.0.1:3272)"
-    check_eq "allows remote refs" allow "$(rules_decision rtk git ls-remote origin refs/heads/main)"
+    check_eq "allows remote refs" allow "$(rules_decision git ls-remote origin refs/heads/main)"
     check_eq "allows a look at the ports" allow "$(rules_decision ss -ltn)"
     check_eq "leaves other git commands to Codex" none "$(rules_decision git push origin main)"
     check_eq "leaves project commands to Codex" none "$(rules_decision mise exec -- pnpm check)"
@@ -547,81 +547,8 @@ else
     echo "skip codex or jq is not installed, so Codex doesn't check the rules"
 fi
 
-echo "# rtk"
-# A stand-in for rtk that writes the rules files and @ lines rtk init 1.3.0
-# writes; their hooks are left out.
-rtk_stubs="${TMP}/rtk_stubs"
-mkdir -p "$rtk_stubs"
-cat >"${rtk_stubs}/rtk" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$*" >>"$RTK_LOG"
-codex=${CODEX_HOME:-$HOME/.codex}
-case "$*" in
-    "init -g --codex")
-        mkdir -p "$codex"
-        printf 'rules\n' >"$codex/RTK.md"
-        grep -qxF "@$codex/RTK.md" "$codex/AGENTS.md" 2>/dev/null || printf '\n@%s\n' "$codex/RTK.md" >>"$codex/AGENTS.md"
-        ;;
-    "init -g --auto-patch")
-        mkdir -p "$HOME/.claude"
-        printf 'rules\n' >"$HOME/.claude/RTK.md"
-        grep -qxF '@RTK.md' "$HOME/.claude/CLAUDE.md" 2>/dev/null || printf '\n@RTK.md\n' >>"$HOME/.claude/CLAUDE.md"
-        ;;
-esac
-EOF
-chmod +x "${rtk_stubs}/rtk"
-mkdir -p "${TMP}/claude_only"
-ln -s "${stubs}/claude" "${TMP}/claude_only/claude"
-# hook_rtk run twice in the home $1 with the agents in $2 on PATH; prints the
-# exit codes.
-rtk_twice() {
-    local _
-    for _ in 1 2; do
-        (
-            HOME=$1
-            PATH="${rtk_stubs}:${2}:/usr/bin:/bin"
-            unset CODEX_HOME
-            hook_rtk >/dev/null 2>&1
-        )
-        printf '%s ' "$?"
-    done
-}
-export RTK_LOG="${TMP}/rtk.log"
-# The server's layout after an earlier run, when Claude Code got its own copy.
-rtk_home="${TMP}/rtk_home"
-mkdir -p "${rtk_home}/.claude" "${rtk_home}/.codex"
-printf 'notes\n' >"${rtk_home}/AGENTS.md"
-ln -s ../AGENTS.md "${rtk_home}/.codex/AGENTS.md"
-printf 'Notes:\n@~/AGENTS.md\n\n@RTK.md\n' >"${rtk_home}/.claude/CLAUDE.md"
-chmod 0600 "${rtk_home}/.claude/CLAUDE.md"
-printf 'rules\n' >"${rtk_home}/.claude/RTK.md"
-check_eq "hooks rtk into both agents, twice" "0 0 " "$(rtk_twice "$rtk_home" "$stubs")"
-check_eq "gives Claude Code only rtk's hook once Codex's rules reach it" 0 \
-    "$(grep -cxF 'init -g --auto-patch' "$RTK_LOG")"
-check_eq "drops Claude Code's own copy of rtk's rules" $'Notes:\n@~/AGENTS.md' "$(cat "${rtk_home}/.claude/CLAUDE.md")"
-check_not "removes Claude Code's RTK.md" test -e "${rtk_home}/.claude/RTK.md"
-check_eq "keeps CLAUDE.md's permissions" 600 "$(stat -c %a "${rtk_home}/.claude/CLAUDE.md")"
-check_eq "points the agents' notes at Codex's rules once" 1 \
-    "$(grep -cxF "@${rtk_home}/.codex/RTK.md" "${rtk_home}/AGENTS.md")"
-check "keeps ~/.codex/AGENTS.md a link" test -L "${rtk_home}/.codex/AGENTS.md"
-# Without Codex, or when CLAUDE.md doesn't import ~/AGENTS.md, Claude Code
-# keeps its own copy.
-rtk_home="${TMP}/rtk_home_claude"
-mkdir -p "${rtk_home}/.claude"
-printf 'Notes:\n@~/AGENTS.md\n' >"${rtk_home}/.claude/CLAUDE.md"
-check_eq "hooks rtk into Claude Code alone, twice" "0 0 " "$(rtk_twice "$rtk_home" "${TMP}/claude_only")"
-check_eq "gives Claude Code alone its own copy, once" 1 "$(grep -cxF '@RTK.md' "${rtk_home}/.claude/CLAUDE.md")"
-rtk_home="${TMP}/rtk_home_own"
-mkdir -p "${rtk_home}/.claude" "${rtk_home}/.codex"
-printf 'mine\n' >"${rtk_home}/.claude/CLAUDE.md"
-rtk_twice "$rtk_home" "$stubs" >/dev/null
-check_eq "gives Claude Code its own copy when it doesn't read ~/AGENTS.md" 1 \
-    "$(grep -cxF '@RTK.md' "${rtk_home}/.claude/CLAUDE.md")"
-unset RTK_LOG
-
 echo "# Beads"
 check_eq "beads installs bd" bd "$(tool_command beads)"
-check_eq "selects the agents and rtk before beads" $'claude\ncodex\nrtk\nbeads' "$(select_tools beads,rtk,codex,claude)"
 check "turns off bd's usage metrics right after installing it" grep -q 'bd metrics off' <<<"$(declare -f install_beads)"
 # The summary, with the given tools installed and nothing else to report.
 summary_with() {
@@ -633,9 +560,8 @@ summary_with() {
     )
 }
 check "the summary asks to trust Beads' hooks in Codex" grep -q 'Hooks need' <<<"$(summary_with codex beads)"
-check "the summary asks to trust rtk's hooks in Codex" grep -q 'Hooks need' <<<"$(summary_with codex rtk)"
 check_not "the summary asks nothing of Codex without hooks" grep -q 'Hooks need' <<<"$(summary_with claude codex)"
-check_not "the summary asks nothing without Codex" grep -q 'Hooks need' <<<"$(summary_with claude rtk beads)"
+check_not "the summary asks nothing without Codex" grep -q 'Hooks need' <<<"$(summary_with claude beads)"
 
 # How a Codex config with the given lines sets BEADS_ACTOR.
 actor_state() { codex_beads_actor_state <(printf '%s\n' "$@"); }
@@ -682,13 +608,13 @@ if command -v jq >/dev/null 2>&1; then
     printf '%s\n' '{"hooks":{"SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"bd prime --hook-json"}]}]}}' \
         >"${TMP}/bd_hooks.json"
     printf '%s\n' '{"model":"opus","hooks":{
-        "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook claude"}]}],
+        "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"other-tool hook"}]}],
         "SessionStart":[{"matcher":"","hooks":[{"type":"command","command":"bd prime"}]},
                         {"matcher":"","hooks":[{"type":"command","command":"echo hi"}]}],
         "Stop":[{"hooks":[{"type":"command","command":"/home/agent/.local/bin/bd sync"}]}]}}' >"${TMP}/settings.json"
     merged=$(merge_beads_hooks "${TMP}/bd_hooks.json" <"${TMP}/settings.json")
     check_eq "keeps the other settings" opus "$(jq -r .model <<<"$merged")"
-    check_eq "keeps other tools' hooks" "rtk hook claude" "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' <<<"$merged")"
+    check_eq "keeps other tools' hooks" "other-tool hook" "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' <<<"$merged")"
     check_eq "replaces hooks that ran bd with bd's current ones" "echo hi|bd prime --hook-json" \
         "$(jq -r '[.hooks.SessionStart[].hooks[].command] | join("|")' <<<"$merged")"
     check_eq "drops events left without hooks" null "$(jq -c .hooks.Stop <<<"$merged")"
@@ -738,7 +664,7 @@ EOF
     printf 'notes\n' >"${beads_home}/AGENTS.md"
     ln -s ../AGENTS.md "${beads_home}/.codex/AGENTS.md"
     printf '@~/AGENTS.md\n' >"${beads_home}/.claude/CLAUDE.md"
-    printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook claude"}]}]}}' \
+    printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"other-tool hook"}]}]}}' \
         >"${beads_home}/.claude/settings.json"
     export BD_LOG="${TMP}/bd.log"
     beads_status=""
@@ -757,7 +683,7 @@ EOF
     check_eq "turns them off in the scratch home before bd setup runs there" "metrics off" \
         "$(grep -v "^${beads_home}|" "$BD_LOG" | head -n 1 | cut -d'|' -f2)"
     check_not "leaves no CLAUDE.md in the agent's home" test -e "${beads_home}/CLAUDE.md"
-    check_eq "keeps rtk's hook" "rtk hook claude" \
+    check_eq "keeps another tool's hook" "other-tool hook" \
         "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${beads_home}/.claude/settings.json")"
     check_eq "adds bd's SessionStart hook for Claude Code once" "bd prime --hook-json" \
         "$(jq -r '[.hooks.SessionStart[].hooks[].command] | join("|")' "${beads_home}/.claude/settings.json")"
