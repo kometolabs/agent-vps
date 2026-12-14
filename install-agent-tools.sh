@@ -15,7 +15,8 @@
 # or an administrator: the installers run with the account's access, and so do
 # the agents they install. Tools already installed are skipped; --update runs
 # their installers again. Selecting rtk or beads also hooks it into Claude
-# Code and Codex, when they are installed. context7 asks for an optional API
+# Code and Codex, when they are installed. Selecting codex also writes its
+# rules for the commands that can't run in its sandbox. context7 asks for an optional API
 # key, or reads CONTEXT7_API_KEY. Logging in to Claude Code and Codex stays
 # manual (see the README).
 #
@@ -431,6 +432,102 @@ install_context7() {
     return "$status"
 }
 
+codex_rules_file() { printf '%s/rules/agent-vps.rules' "$(codex_dir)"; }
+
+# Prints Codex's rules for the commands ~/AGENTS.md tells agents to use and
+# that can't run in Codex's workspace-write sandbox. It has no network, so no
+# sockets, not even to localhost, and it keeps .git read-only, so Codex asks
+# to run each of these outside it. A rule allows every command that starts
+# with its words, so each one ends before the parts that change from run to
+# run: paths, refs, container names, browser sessions and ports. Codex writes
+# rtk's prefix only some of the time, so the commands rtk wraps get a rule
+# for each form. Codex checks the match and not_match examples when it loads
+# the file.
+render_codex_rules() {
+    cat <<'EOF'
+# Written by install-agent-tools, which replaces this file on every run. Keep
+# your own rules in another file here, such as default.rules, where Codex
+# saves the commands you approve for good.
+#
+# Codex's workspace-write sandbox has no network, so no sockets, not even to
+# localhost, and keeps .git read-only. These commands can't run in it, and
+# Codex runs them outside it without asking. Each rule allows every command
+# that starts with its words, so it ends before the parts that change from
+# run to run: paths, refs, container names, browser sessions and ports.
+
+# Worktrees, for checking out another branch: they write to .git.
+prefix_rule(
+    pattern = ["git", "worktree", ["add", "remove"]],
+    decision = "allow",
+    match = ["git worktree add --detach /tmp/review-1 main", "git worktree remove --force /tmp/review-1"],
+    not_match = ["git worktree prune"],
+)
+prefix_rule(
+    pattern = ["rtk", "git", "worktree", ["add", "remove"]],
+    decision = "allow",
+    match = ["rtk git worktree add --detach -- /tmp/review-1 feature"],
+)
+
+# Remote refs: the network.
+prefix_rule(
+    pattern = ["git", "ls-remote"],
+    decision = "allow",
+    match = ["git ls-remote origin refs/heads/main"],
+    not_match = ["git push origin main"],
+)
+prefix_rule(
+    pattern = ["rtk", "git", "ls-remote"],
+    decision = "allow",
+    match = ["rtk git ls-remote origin refs/heads/main"],
+)
+
+# Rootless Docker: its socket.
+prefix_rule(
+    pattern = ["docker"],
+    decision = "allow",
+    match = ["docker build --tag review-1 .", "docker run --rm -p 3001:80 review-1"],
+)
+prefix_rule(
+    pattern = ["rtk", "docker"],
+    decision = "allow",
+    match = ["rtk docker ps"],
+)
+
+# agent-browser: Chrome and the app it opens.
+prefix_rule(
+    pattern = ["agent-browser"],
+    decision = "allow",
+    match = ["agent-browser --session review-1 open http://127.0.0.1:3001"],
+)
+
+# Free ports for previews.
+prefix_rule(
+    pattern = ["ss"],
+    decision = "allow",
+    match = ["ss -ltn"],
+)
+EOF
+}
+
+# Writes Codex's rules from render_codex_rules to their own file in Codex's
+# rules folder, which Codex reads with every other *.rules file there when a
+# session starts. The file is replaced in one step on every run, so an update
+# brings the current rules; Codex saves the rules you approve in
+# default.rules, which is left alone.
+write_codex_rules() {
+    local file updated
+    file=$(codex_rules_file)
+    mkdir -p "$(dirname -- "$file")" || return 1
+    updated=$(mktemp "${file}.XXXXXX") || return 1
+    if ! render_codex_rules >"$updated"; then
+        rm -f -- "$updated"
+        tools_warn "Could not write Codex's rules to ${file}."
+        return 1
+    fi
+    chmod 0644 -- "$updated"
+    mv -f -- "$updated" "$file"
+}
+
 # Hooks rtk into the agents that are installed, so their shell commands run
 # through it. rtk init leaves a hook that is already registered in place.
 # rtk's telemetry is off unless opted in, but rtk init asks about it once;
@@ -690,6 +787,14 @@ install_selected_tools() {
                 TOOLS_RESULTS+=("${tool}: FAILED")
                 TOOLS_FAILED+=("$tool")
                 continue
+            fi
+        fi
+        if [[ $tool == codex ]]; then
+            if write_codex_rules; then
+                TOOLS_RESULTS+=("codex rules: in place")
+            else
+                TOOLS_RESULTS+=("codex rules: FAILED")
+                TOOLS_FAILED+=("codex rules")
             fi
         fi
         if [[ $tool == rtk || $tool == beads ]]; then
