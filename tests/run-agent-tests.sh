@@ -80,7 +80,8 @@ clashes=$(comm -12 <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functio
 check_eq "no function shares a name with harden.sh, which is loaded on top" "" "$clashes"
 # These tests load all three scripts into one shell, next to their own helpers.
 test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
-    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with rtk_twice gh_key_ready | sort)
+    calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with rtk_twice gh_key_ready \
+    rules_decision | sort)
 clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
     <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
 check_eq "install-agent-tools.sh shares no function name with the other scripts or these tests" "" "$clashes"
@@ -508,6 +509,43 @@ else
 fi
 check_not "has no header without a key" grep -q http_headers <<<"$(render_codex_context7 "")"
 check_eq "finds Codex's folder in CODEX_HOME" /opt/codex "$(CODEX_HOME=/opt/codex codex_dir)"
+
+echo "# Codex rules"
+codex_rules="${TMP}/codex_rules"
+mkdir -p "${codex_rules}/rules"
+printf 'prefix_rule(pattern = ["make"], decision = "allow")\n' >"${codex_rules}/rules/default.rules"
+CODEX_HOME=$codex_rules write_codex_rules
+CODEX_HOME=$codex_rules write_codex_rules
+check "writes Codex's rules to their own file" cmp -s <(render_codex_rules) "${codex_rules}/rules/agent-vps.rules"
+check_eq "leaves the rules Codex saved alone" 'prefix_rule(pattern = ["make"], decision = "allow")' \
+    "$(cat "${codex_rules}/rules/default.rules")"
+check_eq "leaves no temporary file next to them" "agent-vps.rules default.rules" \
+    "$(find "${codex_rules}/rules" -mindepth 1 -printf '%f\n' | sort | paste -sd' ' -)"
+check_eq "lets every agent read them" 644 "$(stat -c %a "${codex_rules}/rules/agent-vps.rules")"
+check "writes the rules whenever codex is selected, installed or not" \
+    grep -q 'write_codex_rules' <<<"$(declare -f install_selected_tools)"
+if command -v codex >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    # The decision Codex makes for the command $@ with these rules alone.
+    rules_decision() {
+        codex execpolicy check --rules "${codex_rules}/rules/agent-vps.rules" -- "$@" 2>/dev/null \
+            | jq -r '.decision // "none"'
+    }
+    # Commands Codex asked about in real reviews, with their paths, names and
+    # ports, with and without rtk.
+    check_eq "allows worktrees at any path" allow \
+        "$(rules_decision git worktree add --detach /tmp/app-review-4ms.3 app-4ms.3-scaffold)"
+    check_eq "allows rtk's form too" allow \
+        "$(rules_decision rtk git worktree remove -- /tmp/app-review-gl6)"
+    check_eq "allows any container" allow "$(rules_decision rtk docker run --rm app-review-053e846)"
+    check_eq "allows any browser session" allow \
+        "$(rules_decision agent-browser --session app-2mx-6b9c open http://127.0.0.1:3272)"
+    check_eq "allows remote refs" allow "$(rules_decision rtk git ls-remote origin refs/heads/main)"
+    check_eq "allows a look at the ports" allow "$(rules_decision ss -ltn)"
+    check_eq "leaves other git commands to Codex" none "$(rules_decision git push origin main)"
+    check_eq "leaves project commands to Codex" none "$(rules_decision mise exec -- pnpm check)"
+else
+    echo "skip codex or jq is not installed, so Codex doesn't check the rules"
+fi
 
 echo "# rtk"
 # A stand-in for rtk that writes the rules files and @ lines rtk init 1.3.0

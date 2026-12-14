@@ -37,7 +37,7 @@ herdr runs every agent with the full access of the account it connects as; it is
 - Removes the public HTTP and HTTPS openings that `harden.sh` adds.
 - Checks, as `agent`, that it can't use sudo, reach a Docker socket, read `app`'s home, sudoers or backups, or change Tailscale settings.
 - Copies [`install-agent-tools.sh`](install-agent-tools.sh) to `/usr/local/bin/install-agent-tools`, which `agent` can run later to install Claude Code, Codex, mise, agent-browser and its other tools.
-- Copies the files in [`agent-home/`](agent-home) to `agent`'s home. [`AGENTS.md`](agent-home/AGENTS.md) tells every agent what the server offers (no sudo, mise, rootless Docker, the preview ports, HTTPS, the resource limits) and a few working rules: context7 for docs, agent-browser for the browser, no actions on other systems without your consent, and what agents may do on GitHub. `~/.codex/AGENTS.md` links to it and `~/.claude/CLAUDE.md` imports it, so Codex and Claude Code read it in every project.
+- Copies the files in [`agent-home/`](agent-home) to `agent`'s home. [`AGENTS.md`](agent-home/AGENTS.md) tells every agent what the server offers (no sudo, mise, rootless Docker, the preview ports, HTTPS, the resource limits) and a few working rules: context7 for docs, agent-browser for the browser, no actions on other systems without your consent, how Codex writes commands that run outside its sandbox, and what agents may do on GitHub. `~/.codex/AGENTS.md` links to it and `~/.claude/CLAUDE.md` imports it, so Codex and Claude Code read it in every project.
 - Leaves the reboot to you.
 
 ## Before you start: Tailscale
@@ -188,6 +188,8 @@ Each tool comes from its vendor's official installer or package and lands in `ag
 - [agent-browser](https://agent-browser.dev) lets agents open, click through and screenshot pages. It is installed with mise's Node into `~/.local`, as its native binary, so it runs without Node on PATH. It drives the system Google Chrome from the setup script; `agent-browser install` would download a Chrome that can't start its sandbox here.
 - [context7](https://context7.com) is a hosted MCP server with current library docs, registered with Claude Code and Codex. It works without an account at low rate limits, which every agent on the server shares. For higher limits, sign up at [context7.com/dashboard](https://context7.com/dashboard?tab=settings), create a free API key, and paste it when `install-agent-tools` asks; Enter skips it. To add or change the key later: `install-agent-tools --only context7 --update`.
 
+Codex runs commands in its `workspace-write` sandbox, which has no network, so no sockets, not even to localhost, and keeps `.git` read-only. So the commands `~/AGENTS.md` tells agents to use fail there: Docker, agent-browser, `ss`, `git worktree`, `git ls-remote`, and also dev servers, tests that open sockets and installs. Codex asks you to run each one outside the sandbox, and an agent started unattended waits until you answer. When Codex is selected, `install-agent-tools` writes rules that let these run without asking to `~/.codex/rules/agent-vps.rules`, and replaces that file on every run. Each rule allows every command that starts with its words, such as `docker` or `git worktree add`, so it ends before the paths, container names, browser sessions and ports that change from run to run, and comes in a second form with `rtk` in front, which Codex writes only some of the time. Commands a project needs, such as `mise exec -- pnpm`, go in `~/.codex/rules/default.rules`, where Codex also saves the commands you approve for good; check what it saved there, and cut a rule that ends in a path, ID or port back to the words before it. Codex checks no rule for a command with a `VAR=value` prefix, redirection, `$(...)` or a heredoc, so approve those once, never for good; `~/AGENTS.md` tells Codex to avoid them. `codex execpolicy check --rules ~/.codex/rules/agent-vps.rules -- docker ps` shows what a command gets. Codex reads its rules when a session starts.
+
 On a server set up before `install-agent-tools` existed, add it as `app` from a download of the repository (step 2 of Usage): `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`. Or install the tools by hand:
 
 ```bash
@@ -242,6 +244,7 @@ Protected:
 Not protected:
 
 - Everything in `agent`'s home: every agent can read and change all of the code, tokens and agent logins there.
+- Codex's own sandbox, for the commands its rules allow: Docker can mount any folder `agent` can read, so those commands have all of `agent`'s access.
 - Outbound traffic: agents have full internet access, so they can send anything they can read anywhere, and can push or deploy with any token you give them.
 - Your judgement: an agent that follows malicious instructions in a web page, issue or dependency acts with all of `agent`'s access.
 - Your devices: anyone who can use your signed-in laptop or phone can reach `agent`.
