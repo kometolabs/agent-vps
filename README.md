@@ -201,18 +201,22 @@ Log in once:
 
 - Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back. The first time you start `claude` in a folder, it asks whether you trust it; until you do, it runs no hooks there, Beads' included.
 - Codex: run `codex login --device-auth` and follow the device code flow. Then start `codex`: it shows **Hooks need review** for the hooks `install-agent-tools` added to `~/.codex/hooks.json` (Beads'). Choose **Review hooks** to look at them, or **Trust all and continue**. Codex runs no hook you haven't trusted, so without this Beads doesn't work in Codex. A hook that changes later, for example with a new bd release, asks again.
-- GitHub CLI: on GitHub, create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with **Repository access: Only select repositories**, picking the repositories the agents work on, and an expiry date. Give it **Contents: Read and write**, for committing and pushing; GitHub adds **Metadata: Read-only** itself. Add **Pull requests**, **Issues** or **Actions: Read-only** if agents should read those with `gh`, and **Workflows: Read and write** only if they change files in `.github/workflows`. Then, as `agent`:
+- GitHub CLI: log it in as a GitHub account of the agents' own, not yours. [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) allow one free machine account next to your personal one. Add it as a collaborator with write access to only the repositories the agents work on (**Settings > Collaborators** in each; in an organization it becomes an outside collaborator), and accept each invitation while signed in as it. It reaches nothing else, and removing it from a repository ends the agents' access there. Its pushes, pull requests and comments carry its name, so GitHub notifies you of them and it can request your review.
+
+  Signed in as that account, create a [personal access token (classic)](https://github.com/settings/tokens/new) with an expiry date and the scopes `repo` and `read:org`, the minimum `gh` accepts; add `workflow` only if agents change files in `.github/workflows`. A fine-grained token won't do: those can't reach repositories where their account is a collaborator. A classic token reaches every repository its account can, which for this account means only the ones you added it to. An organization can block classic tokens (**Settings > Personal access tokens** of the organization); allow them there if its repositories are out of reach. Then, as `agent`:
 
   ```bash
   gh auth login --with-token     # paste the token, press Enter, then Ctrl-D
   gh auth setup-git              # git push and pull over HTTPS use gh's login
   git config --global url."https://github.com/".insteadOf git@github.com:   # SSH URLs use HTTPS too
-  git config --global user.name "Your Name"
-  git config --global user.email "<your no-reply address from github.com/settings/emails>"
+  git config --global user.name "<the account's name>"
+  git config --global user.email "<its no-reply address from github.com/settings/emails, signed in as it>"
   gh auth status
   ```
 
-  Clone with `gh repo clone <owner>/<repo>`, which uses HTTPS. `agent` has no SSH keys, so `git clone git@github.com:...`, the SSH URL GitHub's Clone button offers, would fail with `Permission denied (publickey)`; the `insteadOf` line switches such URLs to HTTPS, submodules' included. gh keeps the token in plain text in `~/.config/gh/hosts.yml`, where every agent can read it, which is why it should reach only the repositories you picked. Before it expires, create a new one and run `gh auth login --with-token` again. `~/AGENTS.md` lets agents read, commit and push, and tells them to ask before anything else that writes to GitHub, such as pull requests, issues and comments.
+  Clone with `gh repo clone <owner>/<repo>`, which uses HTTPS. `agent` has no SSH keys, so `git clone git@github.com:...`, the SSH URL GitHub's Clone button offers, would fail with `Permission denied (publickey)`; the `insteadOf` line switches such URLs to HTTPS, submodules' included. gh keeps the token in plain text in `~/.config/gh/hosts.yml`, where every agent can read it, which is why its account should reach only the repositories you picked. Before it expires, create a new one and run `gh auth login --with-token` again. If `gh` is already logged in as you, run `gh auth logout` before logging in as the new account, then delete your old token on GitHub. `~/AGENTS.md` lets agents read, commit and push, and tells them to ask before anything else that writes to GitHub, such as pull requests, issues and comments.
+
+  Without a second account, a [fine-grained token](https://github.com/settings/personal-access-tokens/new) of your own, with **Repository access: Only select repositories** and **Contents: Read and write**, is enough for committing and pushing. Whatever agents do on GitHub is then done as you, though: GitHub doesn't notify you of your own pull requests or let you review them.
 
 Their tokens stay in `agent`'s home. Run agents directly in herdr terminals, not inside tmux, so herdr can see their status.
 
@@ -220,9 +224,9 @@ Their tokens stay in `agent`'s home. Run agents directly in herdr terminals, not
 
 Every agent can read everything in `agent`'s home, so give the account only what you would hand to an agent:
 
-- Use narrow, short-lived tokens: for example a GitHub fine-grained token limited to the repositories the agents work on, or a deploy key per repository.
+- Use narrow, short-lived credentials: for example an expiring token of a GitHub account that is a collaborator only on the repositories the agents work on, or a deploy key per repository.
 - Never copy `app`'s SSH keys, your personal keys, or cloud administrator credentials into `agent`'s home.
-- Keep a list of what you gave it, the context7 API key included. To revoke: delete the tokens where they were issued (GitHub settings, cloud console, the context7 dashboard), log the agents out (`/logout` in Claude Code, `codex logout`), and remove the server from the tailnet in the Tailscale admin console if needed.
+- Keep a list of what you gave it, the context7 API key included. To revoke: delete the tokens where they were issued (GitHub settings, cloud console, the context7 dashboard), remove the agents' GitHub account from your repositories, log the agents out (`/logout` in Claude Code, `codex logout`), and remove the server from the tailnet in the Tailscale admin console if needed.
 
 ## Previews of web apps
 

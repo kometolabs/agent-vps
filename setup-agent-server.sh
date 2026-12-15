@@ -783,7 +783,7 @@ print_agent_summary() {
     echo "  Browser:  Google Chrome for agent-browser: ${CHROME_STATUS}."
     echo "  GitHub:   GitHub CLI (gh): ${GH_STATUS}."
     if [[ $GH_STATUS == installed ]]; then
-        echo "            Log it in as ${AGENT_USER} with a fine-grained token, as the README shows."
+        echo "            Log it in as ${AGENT_USER} with a token, as the README shows."
     fi
     echo "  Firewall: public: TCP ${SSH_PORT} only. HTTP and HTTPS are closed."
     echo "  Cloud:    allow TCP port ${SSH_PORT} in your provider's firewall if it has one."
