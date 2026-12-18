@@ -152,17 +152,19 @@ context7_registered() {
     ((agents == 1))
 }
 
-# Prints how OpenCode's user config file $1 sets context7: "registered" when
-# the context7 server entry exists, "none" otherwise.
+# Checks OpenCode's own listing from the home directory, so a project's
+# config does not determine whether the user registration exists. Returns 2
+# if the listing fails, rather than treating an unreadable config as absent.
 opencode_context7_registered() {
-    local config
-    config=$(opencode_config_file)
-    [[ -e $config ]] && jq -e '.mcp.servers.context7 // empty' "$config" >/dev/null 2>&1
+    local servers
+    servers=$(cd "$HOME" && opencode mcp list 2>/dev/null) || return 2
+    awk '
+        ($1 == "✓" || $1 == "⚠" || $1 == "✗" || $1 == "○") && $2 == "context7" { found = 1 }
+        END { exit !found }
+    ' <<<"$servers"
 }
 
-# Prints OpenCode's user config file path: ~/.config/opencode/opencode.jsonc
-# (respecting XDG_CONFIG_HOME), which is what OpenCode loads for MCP servers.
-opencode_config_file() { printf '%s/opencode/opencode.jsonc' "${XDG_CONFIG_HOME:-${HOME}/.config}"; }
+opencode_config_dir() { printf '%s/opencode' "${XDG_CONFIG_HOME:-${HOME}/.config}"; }
 
 # Prints the tools named in $1, a comma-separated list, one per line and in
 # AGENT_TOOLS order, so beads comes after the agents it hooks into. Fails on an
@@ -437,46 +439,39 @@ register_context7_codex() {
     render_codex_context7 "$1" >>"$config"
 }
 
-# Registers context7 with OpenCode by writing its server entry to OpenCode's
-# user config file directly: `opencode mcp add` starts an OAuth flow when the
-# server offers OAuth, which a headless server can't finish. With an API key,
-# OAuth is disabled and the key is sent as a Bearer header. Without a key,
-# context7 still registers and runs at its low anonymous rate limits. Keeps an
-# existing registration without a new key, like the other agents. Needs jq.
+# OpenCode's MCP CLI edits JSON/JSONC itself, preserving comments and other
+# settings. Adding a server does not start OAuth; authentication is separate.
+# Keeps an existing registration without a new key, like the other agents.
 register_context7_opencode() {
-    local config key=$1 server updated
-    config=$(opencode_config_file)
-    mkdir -p "$(dirname -- "$config")" || return 1
-    if ! command -v jq >/dev/null 2>&1; then
-        tools_warn "Registering context7 with OpenCode needs jq, which is not installed."
-        return 1
-    fi
-    if [[ -e $config ]] && jq -e '.mcp.servers.context7 // empty' "$config" >/dev/null 2>&1; then
-        if [[ -z $key ]]; then
+    local directory key=$1 status
+    local -a header=()
+    if [[ -z $key ]]; then
+        if opencode_context7_registered; then
             tools_log "context7 is already registered with OpenCode"
             return 0
+        else
+            status=$?
+            if ((status != 1)); then
+                tools_warn "Could not list OpenCode's MCP servers; its registration was left alone."
+                return 1
+            fi
         fi
     fi
+    directory=$(opencode_config_dir)
+    # The CLI writes JSON first when both files exist, although JSONC takes
+    # precedence at runtime. Do not silently update an overridden entry.
+    if [[ -f ${directory}/opencode.json && -f ${directory}/opencode.jsonc ]]; then
+        tools_warn "OpenCode has both ${directory}/opencode.json and opencode.jsonc. Consolidate them into one global config before updating context7: its MCP CLI writes JSON first, while JSONC takes precedence."
+        return 1
+    fi
+    mkdir -p -- "$directory" || return 1
     if [[ -n $key ]]; then
-        server=$(printf '%s' '{"type":"remote","url":"'"$CONTEXT7_URL"'","oauth":false,"headers":{"Authorization":"Bearer '"$key"'"}}')
+        header=(--header "Authorization=Bearer $key")
     else
-        server=$(printf '%s' '{"type":"remote","url":"'"$CONTEXT7_URL"'","oauth":false}')
         CONTEXT7_KEYLESS=1
     fi
     tools_log "Registering context7 with OpenCode"
-    updated=$(mktemp "${config}.XXXXXX") || return 1
-    if [[ -s $config ]]; then
-        if ! jq --argjson server "$server" '.mcp.servers.context7 = $server' "$config" >"$updated"; then
-            rm -f -- "$updated"
-            tools_warn "Could not add context7 to OpenCode's config."
-            return 1
-        fi
-    else
-        # shellcheck disable=SC2016 # $schema is a literal JSON key, not a shell variable
-        printf '{\n  "$schema": "https://opencode.ai/config.json",\n  "mcp": {\n    "servers": {\n      "context7": %s\n    }\n  }\n}\n' "$server" >"$updated"
-    fi
-    chmod 0644 -- "$updated"
-    mv -f -- "$updated" "$config"
+    (cd "$HOME" && opencode mcp add context7 --global --url "$CONTEXT7_URL" "${header[@]}")
 }
 
 # Registers the hosted context7 MCP server, for current library docs, with the
