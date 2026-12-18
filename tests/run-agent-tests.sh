@@ -515,34 +515,34 @@ if command -v jq >/dev/null 2>&1; then
     opencode_home="${TMP}/opencode_home"
     mkdir -p "$opencode_home"
 
-    check_eq "finds OpenCode's config" "${opencode_home}/.opencode/config.json" \
+    check_eq "finds OpenCode's config" "${opencode_home}/.config/opencode/opencode.jsonc" \
         "$(HOME="$opencode_home" opencode_config_file)"
 
     # No config yet: registering with a key creates it.
     HOME="$opencode_home" register_context7_opencode ctx7sk-0123456789 >/dev/null
     check "writes context7 to OpenCode's config with a Bearer header" \
         jq -e '.mcp.servers.context7.headers.Authorization == "Bearer ctx7sk-0123456789"' \
-        "${opencode_home}/.opencode/config.json" >/dev/null
+        "${opencode_home}/.config/opencode/opencode.jsonc" >/dev/null
     check "uses the context7 URL" \
-        grep -qF "$CONTEXT7_URL" "${opencode_home}/.opencode/config.json"
+        grep -qF "$CONTEXT7_URL" "${opencode_home}/.config/opencode/opencode.jsonc"
     check "disables OAuth for the API-key credential" \
         jq -e '.mcp.servers.context7.oauth == false' \
-        "${opencode_home}/.opencode/config.json" >/dev/null
+        "${opencode_home}/.config/opencode/opencode.jsonc" >/dev/null
     check "leaves valid JSON with the server's URL" \
         jq -e '.mcp.servers.context7.url == "https://mcp.context7.com/mcp"' \
-        "${opencode_home}/.opencode/config.json" >/dev/null
+        "${opencode_home}/.config/opencode/opencode.jsonc" >/dev/null
 
     # Re-registering without a key keeps the existing entry.
     HOME="$opencode_home" register_context7_opencode "" >/dev/null
     check "keeps OpenCode's registration without a new key" \
         jq -e '.mcp.servers.context7.headers.Authorization == "Bearer ctx7sk-0123456789"' \
-        "${opencode_home}/.opencode/config.json" >/dev/null
+        "${opencode_home}/.config/opencode/opencode.jsonc" >/dev/null
 
     # Registering with a new key replaces the old one.
     HOME="$opencode_home" register_context7_opencode ctx7sk-abcdefgh12345678 >/dev/null
     check "replaces the key with a new one" \
         jq -e '.mcp.servers.context7.headers.Authorization == "Bearer ctx7sk-abcdefgh12345678"' \
-        "${opencode_home}/.opencode/config.json" >/dev/null
+        "${opencode_home}/.config/opencode/opencode.jsonc" >/dev/null
 
     # Key-less registration writes a server entry without a header.
     opencode_nokey="${TMP}/opencode_nokey"
@@ -550,7 +550,7 @@ if command -v jq >/dev/null 2>&1; then
     HOME="$opencode_nokey" register_context7_opencode "" >/dev/null
     check "registers context7 without a key and no header" \
         jq -e '.mcp.servers.context7.url == "https://mcp.context7.com/mcp" and ((.headers // {}) | keys | length == 0)' \
-        "${opencode_nokey}/.opencode/config.json" >/dev/null
+        "${opencode_nokey}/.config/opencode/opencode.jsonc" >/dev/null
 
     # A directory with no config file is not registered.
     opencode_empty="${TMP}/opencode_empty"

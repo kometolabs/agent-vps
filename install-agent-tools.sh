@@ -160,8 +160,9 @@ opencode_context7_registered() {
     [[ -e $config ]] && jq -e '.mcp.servers.context7 // empty' "$config" >/dev/null 2>&1
 }
 
-# Prints OpenCode's user config file path.
-opencode_config_file() { printf '%s' "${HOME}/.opencode/config.json"; }
+# Prints OpenCode's user config file path: ~/.config/opencode/opencode.jsonc
+# (respecting XDG_CONFIG_HOME), which is what OpenCode loads for MCP servers.
+opencode_config_file() { printf '%s/opencode/opencode.jsonc' "${XDG_CONFIG_HOME:-${HOME}/.config}"; }
 
 # Prints the tools named in $1, a comma-separated list, one per line and in
 # AGENT_TOOLS order, so beads comes after the agents it hooks into. Fails on an
