@@ -511,8 +511,8 @@ check_not "has no header without a key" grep -q http_headers <<<"$(render_codex_
 check_eq "finds Codex's folder in CODEX_HOME" /opt/codex "$(CODEX_HOME=/opt/codex codex_dir)"
 
 echo "# OpenCode context7"
-# OpenCode owns JSON/JSONC editing. These stand-ins check our CLI arguments
-# and status handling without starting an installed OpenCode server.
+# OpenCode owns JSON/JSONC parsing and editing. The config command returns
+# persisted source documents even while the cold MCP listing is empty.
 opencode_stubs="${TMP}/opencode_stubs"
 opencode_path="${opencode_stubs}:/usr/bin:/bin"
 opencode_root="${TMP}/opencode_config"
@@ -523,37 +523,59 @@ cat >"${opencode_stubs}/opencode" <<'EOF'
 printf '%s\n' "$*" >>"$OPENCODE_TEST_LOG"
 printf '%s\n' "$@" >"$OPENCODE_TEST_ARGS"
 pwd >"$OPENCODE_TEST_CWD"
-case "$1 $2" in
-    "mcp list")
-        printf '%s\n' "${OPENCODE_TEST_LIST:-No MCP servers configured}"
-        exit "${OPENCODE_TEST_LIST_EXIT:-0}"
+case "$1 $2 $3" in
+    "--standalone debug config")
+        printf '%s\n' "${OPENCODE_TEST_CONFIG-[]}"
+        exit "${OPENCODE_TEST_CONFIG_EXIT:-0}"
         ;;
-    "mcp add") exit "${OPENCODE_TEST_ADD_EXIT:-0}" ;;
+    "mcp list ") printf '%s\n' 'No MCP servers configured' ;;
+    "mcp add "*) exit "${OPENCODE_TEST_ADD_EXIT:-0}" ;;
     *) exit 2 ;;
 esac
 EOF
-# Fail if the OpenCode integration tries to parse config with jq again.
-printf '%s\n' '#!/bin/sh' 'exit 99' >"${opencode_stubs}/jq"
-chmod +x "${opencode_stubs}/opencode" "${opencode_stubs}/jq"
+chmod +x "${opencode_stubs}/opencode"
+opencode_registration=$(jq -cn --arg path "${opencode_root}/opencode/opencode.json" '
+    [{type: "document", path: $path, info: {mcp: {servers: {context7: {
+        type: "remote", url: "https://mcp.context7.com/mcp",
+        headers: {Authorization: "Bearer ctx7sk-saved-key"}
+    }}}}}]
+')
 
 check_eq "defaults OpenCode's config directory to ~/.config" "$(printenv HOME)/.config/opencode" \
     "$(unset XDG_CONFIG_HOME; opencode_config_dir)"
 check_eq "respects XDG_CONFIG_HOME for OpenCode" "${opencode_root}/opencode" \
     "$(XDG_CONFIG_HOME="$opencode_root" opencode_config_dir)"
-for listing in '✓ context7  connected' '⚠ context7  needs authentication' \
-    '✗ context7  failed: unavailable' '○ context7  disconnected'; do
-    PATH="$opencode_path" OPENCODE_TEST_LIST="$listing" check "recognizes registration: ${listing}" opencode_context7_registered
+for extension in json jsonc; do
+    config=$(jq --arg path "${opencode_root}/opencode/opencode.${extension}" '.[0].path = $path' <<<"$opencode_registration")
+    PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG="$config" \
+        check "recognizes persisted global registration in ${extension}" opencode_context7_registered
 done
-PATH="$opencode_path" check_not "recognizes no registration in an empty listing" opencode_context7_registered
-PATH="$opencode_path" OPENCODE_TEST_LIST=$'✓ context7-extra  connected\n✗ other  failed: context7 unavailable' \
+PATH="$opencode_path" XDG_CONFIG_HOME="${opencode_root}/" OPENCODE_TEST_CONFIG="$opencode_registration" \
+    check "normalizes the config path before matching source documents" opencode_context7_registered
+PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" \
+    check_not "recognizes no registration in empty config sources" opencode_context7_registered
+config=$(jq '.[0].info.mcp.servers = {"context7-extra": .[0].info.mcp.servers.context7}' <<<"$opencode_registration")
+PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG="$config" \
     check_not "matches only the context7 server name" opencode_context7_registered
-PATH="$opencode_path" OPENCODE_TEST_LIST='✓ context7  connected' OPENCODE_TEST_LIST_EXIT=9 opencode_context7_registered
-check_eq "distinguishes a failed listing from an absent registration" 2 "$?"
+for path in "$(printenv HOME)/opencode.json" /etc/opencode/opencode.json "${opencode_root}/opencode/project/example/opencode.json"; do
+    config=$(jq --arg path "$path" '.[0].path = $path' <<<"$opencode_registration")
+    PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG="$config" \
+        check_not "does not mistake ${path} for a user registration" opencode_context7_registered
+done
+PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG_EXIT=9 opencode_context7_registered
+check_eq "distinguishes a failed config read from an absent registration" 2 "$?"
+for config in 'not JSON' '{}' ''; do
+    PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG="$config" opencode_context7_registered
+    config_status=$?
+    check_eq "rejects invalid config command output $(printf '%q' "$config")" 2 "$config_status"
+done
+PATH="$opencode_stubs" opencode_context7_registered 2>/dev/null
+check_eq "reports missing jq as an unknown registration" 2 "$?"
 
 : >"$OPENCODE_TEST_LOG"
-PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_LIST='✓ context7  connected' \
-    check "keeps an existing registration without a new key" register_context7_opencode ""
-check_eq "does not rewrite an existing registration" 'mcp list' "$(cat "$OPENCODE_TEST_LOG")"
+PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG="$opencode_registration" \
+    check "keeps the saved API key even when a cold MCP listing would be empty" register_context7_opencode ""
+check_eq "reads fresh saved config without rewriting an existing registration" '--standalone debug config' "$(cat "$OPENCODE_TEST_LOG")"
 check_eq "checks registration outside the current project" "$(printenv HOME)" "$(cat "$OPENCODE_TEST_CWD")"
 
 : >"$OPENCODE_TEST_LOG"
@@ -574,13 +596,17 @@ check_eq "omits headers when no API key is supplied" \
 check_eq "reports anonymous Context7 rate limits" 1 "$CONTEXT7_KEYLESS"
 
 : >"$OPENCODE_TEST_LOG"
-PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_LIST_EXIT=9 \
-    check_not "refuses to overwrite an unknown registration when listing fails" register_context7_opencode "" 2>/dev/null
-check_eq "does not add a server after listing fails" 'mcp list' "$(cat "$OPENCODE_TEST_LOG")"
+PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG_EXIT=9 \
+    check_not "refuses to overwrite an unknown registration when config cannot be read" register_context7_opencode "" 2>/dev/null
+check_eq "does not add a server after config cannot be read" '--standalone debug config' "$(cat "$OPENCODE_TEST_LOG")"
+: >"$OPENCODE_TEST_LOG"
+PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG='not JSON' \
+    check_not "refuses to overwrite a registration after malformed config output" register_context7_opencode "" 2>/dev/null
+check_eq "does not add a server after malformed config output" '--standalone debug config' "$(cat "$OPENCODE_TEST_LOG")"
 PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_ADD_EXIT=7 \
     check_not "propagates an MCP add failure" register_context7_opencode ctx7sk-0123456789
 
-# Only file presence is inspected. OpenCode's CLI handles each supported
+# The raw JSONC is never fed to jq. OpenCode's CLI handles each supported
 # format; when both exist, a write could update the overridden JSON entry.
 printf '{ // Existing JSONC\n "model": "example/model",\n}\n' >"${opencode_root}/opencode/opencode.jsonc"
 PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" check "delegates a JSONC-only update to OpenCode" \
@@ -600,8 +626,8 @@ PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" check_not "guards key upd
 check_eq "makes no CLI write with conflicting config files" "" "$(cat "$OPENCODE_TEST_LOG")"
 PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" check_not "guards new anonymous registration when both files exist" \
     register_context7_opencode "" 2>/dev/null
-check_eq "only lists servers before refusing the ambiguous write" 'mcp list' "$(cat "$OPENCODE_TEST_LOG")"
-PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_LIST='✓ context7  connected' \
+check_eq "only reads config before refusing the ambiguous write" '--standalone debug config' "$(cat "$OPENCODE_TEST_LOG")"
+PATH="$opencode_path" XDG_CONFIG_HOME="$opencode_root" OPENCODE_TEST_CONFIG="$opencode_registration" \
     check "keeps an existing registration with both config files" register_context7_opencode ""
 check "leaves the JSON file alone" cmp -s "${opencode_root}/opencode/opencode.json" "${TMP}/original-opencode.json"
 check "leaves the JSONC file alone" cmp -s "${opencode_root}/opencode/opencode.jsonc" "${TMP}/original-opencode.jsonc"

@@ -152,16 +152,32 @@ context7_registered() {
     ((agents == 1))
 }
 
-# Checks OpenCode's own listing from the home directory, so a project's
-# config does not determine whether the user registration exists. Returns 2
-# if the listing fails, rather than treating an unreadable config as absent.
+# Checks persisted global config through OpenCode's JSON output, so JSONC
+# stays OpenCode's responsibility. A fresh server avoids cached config and
+# the empty MCP listing while a cold server initializes. Only global source
+# documents count, even when the home directory has a project config.
+# Returns 2 when config cannot be read, rather than treating it as absent.
 opencode_context7_registered() {
-    local servers
-    servers=$(cd "$HOME" && opencode mcp list 2>/dev/null) || return 2
-    awk '
-        ($1 == "✓" || $1 == "⚠" || $1 == "✗" || $1 == "○") && $2 == "context7" { found = 1 }
-        END { exit !found }
-    ' <<<"$servers"
+    local config directory status
+    if ! command -v jq >/dev/null 2>&1; then
+        tools_warn "Checking OpenCode's context7 registration needs jq, which is not installed."
+        return 2
+    fi
+    directory=$(realpath -ms -- "$(opencode_config_dir)") || return 2
+    config=$(cd "$HOME" && opencode --standalone debug config 2>/dev/null) || return 2
+    if jq -e --arg json "${directory}/opencode.json" --arg jsonc "${directory}/opencode.jsonc" '
+        if type != "array" then error("Expected OpenCode config source documents")
+        else any(.[];
+            .type == "document" and (.path == $json or .path == $jsonc)
+            and ((.info.mcp.servers // {}) | has("context7")))
+        end
+    ' <<<"$config" >/dev/null 2>&1; then
+        return 0
+    else
+        status=$?
+        if ((status == 1)); then return 1; fi
+        return 2
+    fi
 }
 
 opencode_config_dir() { printf '%s/opencode' "${XDG_CONFIG_HOME:-${HOME}/.config}"; }
@@ -452,7 +468,7 @@ register_context7_opencode() {
         else
             status=$?
             if ((status != 1)); then
-                tools_warn "Could not list OpenCode's MCP servers; its registration was left alone."
+                tools_warn "Could not read OpenCode's global config; its registration was left alone."
                 return 1
             fi
         fi
