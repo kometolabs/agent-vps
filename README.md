@@ -1,6 +1,6 @@
 # [in progress] agent-vps
 
-> A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code and Codex) managed by [herdr](https://herdr.dev). `harden.sh` is kept identical to upstream so its fixes merge cleanly; the agent setup lives in `setup-agent-server.sh`.
+> A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code, Codex and OpenCode) managed by [herdr](https://herdr.dev). `harden.sh` is kept identical to upstream so its fixes merge cleanly; the agent setup lives in `setup-agent-server.sh`.
 
 One run turns a fresh Ubuntu server into a place where coding agents can work on their own, reachable from herdr's desktop and phone apps over [Tailscale](https://tailscale.com), without giving the agents control of the server.
 
@@ -173,13 +173,13 @@ herdr terminals have the full user session environment. A plain `ssh agent@<serv
 In a terminal on the server as `agent`, for example a herdr terminal:
 
 ```bash
-install-agent-tools                       # Claude Code, Codex, Beads, herdr-core, mise, agent-browser, context7
+install-agent-tools                       # Claude Code, Codex, OpenCode, Beads, herdr-core, mise, agent-browser, context7
 install-agent-tools --only claude,codex   # or just some of them
 install-agent-tools --list                # what is installed
 install-agent-tools --update              # later: run the installers again
 ```
 
-Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. Claude Code and Codex also update themselves.
+Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. Claude Code, Codex and OpenCode also update themselves.
 
 - [Beads](https://github.com/gastownhall/beads) (`bd`) is an issue tracker for agents, kept in each project's `.beads/`. Every run hooks it into the installed agents, the same way for each, so Claude Code and Codex work alike. Each gets bd's hooks, which load Beads' workflow (`bd prime`) at session start and after compaction in projects that use Beads (in `~/.claude/settings.json` and `~/.codex/hooks.json`), and bd's Beads skill, which is for repositories that use Beads (in `~/.claude/skills/beads` and `~/.agents/skills/beads`). Their instruction files stay as they are; in other projects the agents only know from `~/AGENTS.md` that Beads is there. `bd setup --global` isn't used for this: it writes Beads' whole section into the instruction files. Each agent also gets its own name in bd, `claude` or `codex`, as `BEADS_ACTOR` in Claude Code's `env` in `~/.claude/settings.json` and in Codex's `[shell_environment_policy.set]` in `~/.codex/config.toml`. Both run as `agent`, so otherwise bd would record their claims under your git `user.name` and couldn't tell them apart: one agent could claim an issue the other is working on as if it were its own. A `BEADS_ACTOR` you set there yourself is kept, and `bd` in your own terminal still uses your name. bd's anonymous usage metrics are turned off; `bd metrics on` turns them back on. `~/AGENTS.md` tells the agents to start Beads in a project with `bd init --skip-agents`, which leaves the project's `AGENTS.md` alone too.
 
@@ -201,6 +201,7 @@ Log in once:
 
 - Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back. The first time you start `claude` in a folder, it asks whether you trust it; until you do, it runs no hooks there, Beads' included.
 - Codex: run `codex login --device-auth` and follow the device code flow. Then start `codex`: it shows **Hooks need review** for the hooks `install-agent-tools` added to `~/.codex/hooks.json` (Beads'). Choose **Review hooks** to look at them, or **Trust all and continue**. Codex runs no hook you haven't trusted, so without this Beads doesn't work in Codex. A hook that changes later, for example with a new bd release, asks again.
+- OpenCode: run `opencode`, then `/connect` to pick a model provider and paste its API key. OpenCode includes free models to start with, so a key is only needed to connect a provider of your choice. Logging in stays manual: the script installs OpenCode, but connecting it to a provider is up to you.
 - GitHub CLI: log it in as a GitHub account of the agents' own, not yours. [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) allow one free machine account next to your personal one. Add it as a collaborator with write access to only the repositories the agents work on (**Settings > Collaborators** in each; in an organization it becomes an outside collaborator), and accept each invitation while signed in as it. It reaches nothing else, and removing it from a repository ends the agents' access there. Its pushes, pull requests and comments carry its name, so GitHub notifies you of them and it can request your review.
 
   Signed in as that account, create a [personal access token (classic)](https://github.com/settings/tokens/new) with an expiry date and the scopes `repo` and `read:org`, the minimum `gh` accepts; add `workflow` only if agents change files in `.github/workflows`. A fine-grained token won't do: those can't reach repositories where their account is a collaborator. A classic token reaches every repository its account can, which for this account means only the ones you added it to. An organization can block classic tokens (**Settings > Personal access tokens** of the organization); allow them there if its repositories are out of reach. Then, as `agent`:

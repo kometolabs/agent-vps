@@ -510,6 +510,61 @@ fi
 check_not "has no header without a key" grep -q http_headers <<<"$(render_codex_context7 "")"
 check_eq "finds Codex's folder in CODEX_HOME" /opt/codex "$(CODEX_HOME=/opt/codex codex_dir)"
 
+echo "# OpenCode context7"
+if command -v jq >/dev/null 2>&1; then
+    opencode_home="${TMP}/opencode_home"
+    mkdir -p "$opencode_home"
+
+    check_eq "finds OpenCode's config" "${opencode_home}/.opencode/config.json" \
+        "$(HOME="$opencode_home" opencode_config_file)"
+
+    # No config yet: registering with a key creates it.
+    HOME="$opencode_home" register_context7_opencode ctx7sk-0123456789 >/dev/null
+    check "writes context7 to OpenCode's config with a Bearer header" \
+        jq -e '.mcp.servers.context7.headers.Authorization == "Bearer ctx7sk-0123456789"' \
+        "${opencode_home}/.opencode/config.json" >/dev/null
+    check "uses the context7 URL" \
+        grep -qF "$CONTEXT7_URL" "${opencode_home}/.opencode/config.json"
+    check "disables OAuth for the API-key credential" \
+        jq -e '.mcp.servers.context7.oauth == false' \
+        "${opencode_home}/.opencode/config.json" >/dev/null
+    check "leaves valid JSON with the server's URL" \
+        jq -e '.mcp.servers.context7.url == "https://mcp.context7.com/mcp"' \
+        "${opencode_home}/.opencode/config.json" >/dev/null
+
+    # Re-registering without a key keeps the existing entry.
+    HOME="$opencode_home" register_context7_opencode "" >/dev/null
+    check "keeps OpenCode's registration without a new key" \
+        jq -e '.mcp.servers.context7.headers.Authorization == "Bearer ctx7sk-0123456789"' \
+        "${opencode_home}/.opencode/config.json" >/dev/null
+
+    # Registering with a new key replaces the old one.
+    HOME="$opencode_home" register_context7_opencode ctx7sk-abcdefgh12345678 >/dev/null
+    check "replaces the key with a new one" \
+        jq -e '.mcp.servers.context7.headers.Authorization == "Bearer ctx7sk-abcdefgh12345678"' \
+        "${opencode_home}/.opencode/config.json" >/dev/null
+
+    # Key-less registration writes a server entry without a header.
+    opencode_nokey="${TMP}/opencode_nokey"
+    mkdir -p "$opencode_nokey"
+    HOME="$opencode_nokey" register_context7_opencode "" >/dev/null
+    check "registers context7 without a key and no header" \
+        jq -e '.mcp.servers.context7.url == "https://mcp.context7.com/mcp" and ((.headers // {}) | keys | length == 0)' \
+        "${opencode_nokey}/.opencode/config.json" >/dev/null
+
+    # A directory with no config file is not registered.
+    opencode_empty="${TMP}/opencode_empty"
+    mkdir -p "$opencode_empty"
+
+    # opencode_context7_registered reflects the config.
+    check "reports OpenCode's context7 as registered" \
+        bash -c "HOME='${opencode_home}'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; opencode_context7_registered"
+    check_not "reports OpenCode's context7 as registered without an entry" \
+        bash -c "HOME='${opencode_empty}'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; opencode_context7_registered"
+else
+    echo "skip OpenCode context7 registration needs jq"
+fi
+
 echo "# Codex rules"
 codex_rules="${TMP}/codex_rules"
 mkdir -p "${codex_rules}/rules"
