@@ -2,13 +2,14 @@
 
 #
 # Installs the coding agent tools for the agent account: Claude Code, Codex,
-# Beads (bd), herdr-core (hc), mise with Node LTS and uv, and agent-browser,
-# and registers the context7 MCP server with the agents. Each
+# OpenCode (opencode), Beads (bd), herdr-core (hc), mise with Node LTS and uv,
+# and agent-browser, and registers the context7 MCP server with the agents.
+# Each
 # comes from its vendor's official installer or package and lands in the
 # account's home, without sudo. Optional: the tools can also be installed by
 # hand, as the README shows.
 #
-# Usage: install-agent-tools [--only claude,codex,beads,herdr,mise,agent-browser,context7] [--update]
+# Usage: install-agent-tools [--only claude,codex,opencode,beads,herdr,mise,agent-browser,context7] [--update]
 #    or: install-agent-tools --list
 #
 # Run it as the agent account, for example in a herdr terminal, never as root
@@ -17,7 +18,7 @@
 # their installers again. Selecting beads also hooks it into Claude Code
 # and Codex, when they are installed. Selecting codex also writes its
 # rules for the commands that can't run in its sandbox. context7 asks for an optional API
-# key, or reads CONTEXT7_API_KEY. Logging in to Claude Code and Codex stays
+# key, or reads CONTEXT7_API_KEY. Logging in to Claude Code, Codex and OpenCode stays
 # manual (see the README).
 #
 # setup-agent-server.sh copies this script to /usr/local/bin/install-agent-tools.
@@ -33,9 +34,10 @@
 
 # Agents come before beads and context7, which hook into them, and mise
 # before agent-browser, which runs on its Node.
-readonly -a AGENT_TOOLS=(claude codex beads herdr mise agent-browser context7)
+readonly -a AGENT_TOOLS=(claude codex opencode beads herdr mise agent-browser context7)
 readonly CLAUDE_INSTALLER_URL="https://claude.ai/install.sh"
 readonly CODEX_INSTALLER_URL="https://chatgpt.com/codex/install.sh"
+readonly OPENCODE_INSTALLER_URL="https://opencode.ai/v2/install"
 readonly BEADS_INSTALLER_URL="https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh"
 readonly HERDR_INSTALLER_URL="https://releases.herdr.dev/core/install.sh"
 readonly MISE_INSTALLER_URL="https://mise.run"
@@ -111,6 +113,7 @@ tool_command() {
     case $1 in
         claude) echo claude ;;
         codex) echo codex ;;
+        opencode) echo opencode ;;
         beads) echo bd ;;
         herdr) echo hc ;;
         mise) echo mise ;;
@@ -142,8 +145,42 @@ context7_registered() {
         agents=1
         codex mcp get context7 >/dev/null 2>&1 || return 1
     fi
+    if tool_installed opencode; then
+        agents=1
+        opencode_context7_registered || return 1
+    fi
     ((agents == 1))
 }
+
+# Checks persisted global config through OpenCode's JSON output, so JSONC
+# stays OpenCode's responsibility. A fresh server avoids cached config and
+# the empty MCP listing while a cold server initializes. Only global source
+# documents count, even when the home directory has a project config.
+# Returns 2 when config cannot be read, rather than treating it as absent.
+opencode_context7_registered() {
+    local config directory status
+    if ! command -v jq >/dev/null 2>&1; then
+        tools_warn "Checking OpenCode's context7 registration needs jq, which is not installed."
+        return 2
+    fi
+    directory=$(realpath -ms -- "$(opencode_config_dir)") || return 2
+    config=$(cd "$HOME" && opencode --standalone debug config 2>/dev/null) || return 2
+    if jq -e --arg json "${directory}/opencode.json" --arg jsonc "${directory}/opencode.jsonc" '
+        if type != "array" then error("Expected OpenCode config source documents")
+        else any(.[];
+            .type == "document" and (.path == $json or .path == $jsonc)
+            and ((.info.mcp.servers // {}) | has("context7")))
+        end
+    ' <<<"$config" >/dev/null 2>&1; then
+        return 0
+    else
+        status=$?
+        if ((status == 1)); then return 1; fi
+        return 2
+    fi
+}
+
+opencode_config_dir() { printf '%s/opencode' "${XDG_CONFIG_HOME:-${HOME}/.config}"; }
 
 # Prints the tools named in $1, a comma-separated list, one per line and in
 # AGENT_TOOLS order, so beads comes after the agents it hooks into. Fails on an
@@ -280,6 +317,24 @@ install_claude() { run_installer claude "$CLAUDE_INSTALLER_URL" bash; }
 # CODEX_NON_INTERACTIVE skips the installer's questions.
 install_codex() { run_installer codex "$CODEX_INSTALLER_URL" sh CODEX_NON_INTERACTIVE=1; }
 
+# OpenCode installs its native binary into ~/.opencode/bin and adds that
+# directory to PATH in the shell's config files, without sudo. It downloads a
+# platform binary, so it needs an x86-64 CPU with SSE4.2 and POPCNT (AVX2 on
+# older Macs); on an unsupported CPU the installer fails and opencode is
+# reported FAILED rather than left as a binary that won't start.
+install_opencode() {
+    run_installer opencode "$OPENCODE_INSTALLER_URL" bash || return 1
+    hash -r
+    local bin="${HOME}/.opencode/bin"
+    case ":${PATH}:" in
+        *":${bin}:"*) ;;
+        *)
+            PATH="${bin}:${PATH}"
+            ;;
+    esac
+    command -v opencode >/dev/null 2>&1
+}
+
 # Beads (bd) is an issue tracker for agents. Its installer checks the
 # release's checksum and puts bd in ~/.local/bin, as /usr/local/bin is not
 # writable here. bd's usage metrics are on until turned off, so turning them
@@ -400,6 +455,41 @@ register_context7_codex() {
     render_codex_context7 "$1" >>"$config"
 }
 
+# OpenCode's MCP CLI edits JSON/JSONC itself, preserving comments and other
+# settings. Adding a server does not start OAuth; authentication is separate.
+# Keeps an existing registration without a new key, like the other agents.
+register_context7_opencode() {
+    local directory key=$1 status
+    local -a header=()
+    if [[ -z $key ]]; then
+        if opencode_context7_registered; then
+            tools_log "context7 is already registered with OpenCode"
+            return 0
+        else
+            status=$?
+            if ((status != 1)); then
+                tools_warn "Could not read OpenCode's global config; its registration was left alone."
+                return 1
+            fi
+        fi
+    fi
+    directory=$(opencode_config_dir)
+    # The CLI writes JSON first when both files exist, although JSONC takes
+    # precedence at runtime. Do not silently update an overridden entry.
+    if [[ -f ${directory}/opencode.json && -f ${directory}/opencode.jsonc ]]; then
+        tools_warn "OpenCode has both ${directory}/opencode.json and opencode.jsonc. Consolidate them into one global config before updating context7: its MCP CLI writes JSON first, while JSONC takes precedence."
+        return 1
+    fi
+    mkdir -p -- "$directory" || return 1
+    if [[ -n $key ]]; then
+        header=(--header "Authorization=Bearer $key")
+    else
+        CONTEXT7_KEYLESS=1
+    fi
+    tools_log "Registering context7 with OpenCode"
+    (cd "$HOME" && opencode mcp add context7 --global --url "$CONTEXT7_URL" "${header[@]}")
+}
+
 # Registers the hosted context7 MCP server, for current library docs, with the
 # installed agents. Its anonymous rate limits are low; a free API key from
 # context7.com/dashboard raises them. The key comes from CONTEXT7_API_KEY or
@@ -407,8 +497,8 @@ register_context7_codex() {
 # agents' config files, like their logins.
 install_context7() {
     local key=${CONTEXT7_API_KEY:-} status=0
-    if ! tool_installed claude && ! tool_installed codex; then
-        tools_warn "context7 is registered with Claude Code or Codex; install one of them first."
+    if ! tool_installed claude && ! tool_installed codex && ! tool_installed opencode; then
+        tools_warn "context7 is registered with Claude Code, Codex or OpenCode; install one of them first."
         return 1
     fi
     if [[ -z $key && -t 0 ]]; then
@@ -424,6 +514,9 @@ install_context7() {
     fi
     if tool_installed codex; then
         register_context7_codex "$key" || status=1
+    fi
+    if tool_installed opencode; then
+        register_context7_opencode "$key" || status=1
     fi
     return "$status"
 }
@@ -756,13 +849,18 @@ print_tools_summary() {
     if tool_installed mise && ! command -v node >/dev/null 2>&1; then
         echo "  mise:   open a new terminal to get mise's Node on PATH."
     fi
-    if tool_installed claude || tool_installed codex; then
-        echo "  Login:  once, if not done yet: run claude, and codex login --device-auth."
+    if tool_installed claude || tool_installed codex || tool_installed opencode; then
+        echo "  Login:  once, if not done yet: run claude, codex login --device-auth,"
+        echo "          and opencode (then /connect to pick a provider and paste its API key)."
     fi
     # Codex runs a hook only once it is trusted, and asks again when one changes.
     if tool_installed codex && tool_installed beads; then
         echo "  Hooks:  start codex and trust the hooks added here when it shows Hooks need"
         echo "          review. Codex runs no hook you haven't trusted."
+    fi
+    if tool_installed opencode && ! command -v opencode >/dev/null 2>&1; then
+        echo "  opencode:  ~/.opencode/bin is not on this shell's PATH yet. Open a new terminal,"
+        echo "          or run: export PATH=\"\$HOME/.opencode/bin:\$PATH\""
     fi
     if ((CONTEXT7_KEYLESS == 1)); then
         echo "  Key:    context7 runs without an API key, at low rate limits. To add a free key"
