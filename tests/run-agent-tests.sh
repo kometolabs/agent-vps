@@ -81,7 +81,7 @@ check_eq "no function shares a name with harden.sh, which is loaded on top" "" "
 # These tests load all three scripts into one shell, next to their own helpers.
 test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
     calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with gh_key_ready \
-    rules_decision | sort)
+    rules_decision tools_work_dir_env | sort)
 clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
     <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
 check_eq "install-agent-tools.sh shares no function name with the other scripts or these tests" "" "$clashes"
@@ -420,6 +420,91 @@ check_eq "runs a downloaded installer without settings" "ran with nothing" \
     "$(installer_env test "${TMP}/installer_ok" sh)"
 check_not "does not run an HTML error page" installer_env test "${TMP}/installer_html" sh 2>/dev/null
 check_not "fails when the download fails" installer_env test "${TMP}/missing" sh 2>/dev/null
+
+# A failed transfer can leave a valid-looking partial script. Report the
+# actual failure and destination, and never run that partial installer.
+for fake_download_status in 23 6; do
+    (
+        tools_download() {
+            cp "${TMP}/installer_ok" "$2"
+            return "$fake_download_status"
+        }
+        TOOLS_WORK_DIR="${TMP}/download_failure_${fake_download_status}"
+        mkdir -p "$TOOLS_WORK_DIR"
+        run_installer test https://example.com/install.sh sh
+    ) >"${TMP}/download_failure_${fake_download_status}.log" 2>&1
+    check_eq "fails after curl exit ${fake_download_status}" 1 "$?"
+    check "reports curl exit ${fake_download_status} and the destination" grep -qF \
+        "to ${TMP}/download_failure_${fake_download_status}/test-install.sh (curl exit ${fake_download_status})" \
+        "${TMP}/download_failure_${fake_download_status}.log"
+    check_not "does not run a partial installer after curl exit ${fake_download_status}" grep -q 'ran with' \
+        "${TMP}/download_failure_${fake_download_status}.log"
+done
+check "explains a local write failure" grep -qF 'curl could not write the local download file' \
+    "${TMP}/download_failure_23.log"
+check_not "does not label a DNS failure as a local write failure" grep -qF 'curl could not write the local download file' \
+    "${TMP}/download_failure_6.log"
+
+# Exercise a real vendor shell that creates its own temporary directory.
+# The fake downloader rejects destinations outside the configured temp root,
+# reproducing a download location that curl cannot write to.
+cat >"${TMP}/installer_tmp" <<'EOF'
+#!/bin/sh
+set -eu
+nested=$(mktemp -d)
+printf '%s\n' "$TMPDIR" "$nested" >"$AGENT_TOOLS_TEST_TMP_LOG"
+rmdir "$nested"
+EOF
+tools_work_dir_env() {
+    (
+        local variant=$1 test_base="${TMP}/workdir-$1" test_expected_temp_root
+        HOME="${test_base}/home"
+        TOOLS_WORK_DIR=""
+        unset TMPDIR XDG_CACHE_HOME
+        mkdir -p "$HOME"
+        case $variant in
+            default) test_expected_temp_root="${HOME}/.cache/install-agent-tools" ;;
+            cache)
+                export XDG_CACHE_HOME="${test_base}/cache"
+                test_expected_temp_root="${XDG_CACHE_HOME}/install-agent-tools"
+                ;;
+            explicit)
+                export TMPDIR="${test_base}/custom-tmp"
+                test_expected_temp_root=$TMPDIR
+                ;;
+            invalid)
+                export TMPDIR="${TMP}/installer_ok"
+                ;;
+        esac
+        tools_prepare_work_dir
+        [[ $variant != invalid ]] || return 0
+        [[ $TMPDIR == "$test_expected_temp_root" ]] || return 1
+        [[ $(dirname "$TOOLS_WORK_DIR") == "$TMPDIR" ]] || return 1
+        [[ $(stat -c '%a' "$TOOLS_WORK_DIR") == 700 ]] || return 1
+        tools_download() {
+            case $2 in
+                "$test_expected_temp_root"/run.*/test-install.sh) cp "${TMP}/installer_tmp" "$2" ;;
+                *) return 23 ;;
+            esac
+        }
+        export AGENT_TOOLS_TEST_TMP_LOG="${test_base}/installer.log"
+        run_installer test https://example.com/install.sh sh || return 1
+        [[ $(head -n 1 "$AGENT_TOOLS_TEST_TMP_LOG") == "$TMPDIR" ]] || return 1
+        case $(tail -n 1 "$AGENT_TOOLS_TEST_TMP_LOG") in
+            "$TMPDIR"/*) ;;
+            *) return 1 ;;
+        esac
+        tools_cleanup
+        [[ ! -e $TOOLS_WORK_DIR && -d $TMPDIR ]] || return 1
+        [[ -z $(ls -A "$TMPDIR") ]]
+    )
+}
+check "uses private cache scratch space for downloads and nested installers, then cleans up" tools_work_dir_env default
+check "respects XDG_CACHE_HOME for installer scratch space" tools_work_dir_env cache
+check "respects and exports an explicit TMPDIR" tools_work_dir_env explicit
+check_not "refuses a TMPDIR that is a regular file" tools_work_dir_env invalid 2>/dev/null
+check "prepares scratch space after the account check" calls_in_order tools_main check_tools_account tools_prepare_work_dir
+check "prepares scratch space before installing tools" calls_in_order tools_main tools_prepare_work_dir install_selected_tools
 
 (
     PATH=/usr/bin:/bin
