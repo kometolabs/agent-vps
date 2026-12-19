@@ -1,4 +1,4 @@
-# [in progress] agent-vps
+# agent-vps
 
 > A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code, Codex and OpenCode) managed by [herdr](https://herdr.dev). `harden.sh` is kept identical to upstream so its fixes merge cleanly; the agent setup lives in `setup-agent-server.sh`.
 
@@ -85,7 +85,7 @@ ssh root@your-server-ip
 The setup script runs `harden.sh` from the same folder, so download the whole repository at one revision:
 
 ```bash
-REV=main  # better: a commit SHA you have reviewed
+REV=agent-v1.0.0  # better: a commit SHA you have reviewed
 curl -fsSL -o agent-vps.tar.gz "https://github.com/kometolabs/agent-vps/archive/${REV}.tar.gz"
 mkdir agent-vps && tar -xzf agent-vps.tar.gz -C agent-vps --strip-components=1
 cd agent-vps

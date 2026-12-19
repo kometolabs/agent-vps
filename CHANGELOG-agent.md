@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-19
+
 Based on secure-ubuntu-server 2.0.0.
 
 ### Added
@@ -19,7 +21,7 @@ Based on secure-ubuntu-server 2.0.0.
   - Google Chrome from Google's package repository, for agent-browser, checked by starting it headless as `agent`. The Chrome agent-browser downloads itself can't start its sandbox under Ubuntu 26.04's AppArmor user namespace restriction.
   - The GitHub CLI (`gh`) from GitHub's package repository, after checking its signing key against the SHA-256 GitHub publishes, and skipped with a warning when that or the installation fails. The README shows how to log it in as a GitHub account of the agents' own, a collaborator only on their repositories, with an expiring classic token: fine-grained tokens can't reach repositories where their account is a collaborator.
   - A check, run as `agent`, that it can't use sudo, reach a Docker socket, read `app`'s home, sudoers or backups, or change Tailscale settings.
-- `install-agent-tools.sh`, copied to `/usr/local/bin/install-agent-tools`: installs and updates Claude Code, Codex, Beads (`bd`), herdr-core, mise with Node LTS and uv, and agent-browser as `agent` with each vendor's installer or package, and registers the hosted context7 MCP server with Claude Code and Codex, with an optional API key. It refuses root and any account that can use sudo, and hooks Beads into the installed agents.
+- `install-agent-tools.sh`, copied to `/usr/local/bin/install-agent-tools`: installs and updates Claude Code, Codex, OpenCode (`opencode`), Beads (`bd`), herdr-core, mise with Node LTS and uv, and agent-browser as `agent` with each vendor's installer or package, and registers the hosted context7 MCP server with Claude Code, Codex and OpenCode, with an optional API key. It refuses root and any account that can use sudo, and hooks Beads into the installed agents.
   - Beads is hooked into Claude Code and Codex the same way, without its section in their instruction files: bd's hooks, which load `bd prime` in projects that use Beads, and bd's Beads skill. `bd setup` runs in a scratch home and only its hooks and skill are taken from there. bd's usage metrics are turned off. Each agent gets its own name in bd (`BEADS_ACTOR`: `claude` or `codex`), so their claims aren't recorded under the same git `user.name`.
   - Codex gets rules in `~/.codex/rules/agent-vps.rules` that let the commands its sandbox blocks run outside it without asking: `git worktree add` and `remove`, `git ls-remote`, Docker, agent-browser and `ss`. The file is replaced on every run; the rules Codex saves in `default.rules` are left alone.
 - `agent-home/`, whose files `setup-agent-server.sh` copies to `agent`'s home as `agent`. Its `AGENTS.md` tells every agent what the server offers (no sudo, mise for runtimes, rootless Docker, previews on ports 3000-3999, HTTPS through `app`, the resource limits, the shared account) and five working rules: context7 for docs, agent-browser for the browser, no actions on other systems without the user's consent, commands Codex can match to its rules (no `VAR=value` prefix, redirection, `$(...)` or heredoc, and rules cut before paths, IDs and ports), and on GitHub only reading, committing and pushing without asking. `~/.codex/AGENTS.md` links to it and `~/.claude/CLAUDE.md` imports it, so Codex and Claude Code read it in every project.
@@ -32,3 +34,6 @@ Based on secure-ubuntu-server 2.0.0.
 - `install-agent-tools` uses the user's cache for temporary files by default and exports that location as `TMPDIR` for vendor installers. An explicit `TMPDIR` is respected. Download failures now report the destination and curl exit code, with guidance for local write failures.
 - Compared with `harden.sh` alone: the public HTTP and HTTPS openings are removed, so only the SSH port is public, and the rootful Docker daemon and containerd are disabled.
 - `SSH_PORT` can't be 22, which Tailscale SSH takes on the tailnet.
+
+[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.0.0...HEAD
+[1.0.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.0.0
