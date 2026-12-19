@@ -29,5 +29,6 @@ Based on secure-ubuntu-server 2.0.0.
 
 ### Changed
 
+- `install-agent-tools` uses the user's cache for temporary files by default and exports that location as `TMPDIR` for vendor installers. An explicit `TMPDIR` is respected. Download failures now report the destination and curl exit code, with guidance for local write failures.
 - Compared with `harden.sh` alone: the public HTTP and HTTPS openings are removed, so only the SSH port is public, and the rootful Docker daemon and containerd are disabled.
 - `SSH_PORT` can't be 22, which Tailscale SSH takes on the tailnet.

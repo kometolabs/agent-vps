@@ -81,6 +81,20 @@ tools_cleanup() {
     fi
 }
 
+# Keep downloads in the user's cache by default: curl may not be able to
+# write to the system /tmp even when it has free space. Export the same
+# temporary root for vendor installers, which make their own scratch files.
+# The root stays available after cleanup for any processes they start.
+tools_prepare_work_dir() {
+    local temp_root="${TMPDIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/install-agent-tools}"
+    mkdir -p -- "$temp_root" || tools_die "Cannot create temporary directory ${temp_root}."
+    temp_root=$(cd -- "$temp_root" && pwd -P) \
+        || tools_die "Cannot access temporary directory ${temp_root}."
+    TOOLS_WORK_DIR=$(mktemp -d "${temp_root}/run.XXXXXXXXXX") \
+        || tools_die "Cannot create an installer working directory in ${temp_root}."
+    export TMPDIR="$temp_root"
+}
+
 # Downloads $1 to $2 over HTTPS with bounded timeouts.
 tools_download() {
     curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
@@ -298,11 +312,15 @@ looks_like_shell_script() {
 # any VAR=value settings after it in its environment. Downloading first means
 # a dropped connection cannot run half an installer.
 run_installer() {
-    local tool=$1 url=$2 shell=$3 file
+    local tool=$1 url=$2 shell=$3 file download_status=0
     shift 3
     file="${TOOLS_WORK_DIR}/${tool}-install.sh"
-    if ! tools_download "$url" "$file"; then
-        tools_warn "Could not download the ${tool} installer from ${url}."
+    tools_download "$url" "$file" || download_status=$?
+    if ((download_status != 0)); then
+        tools_warn "Could not download the ${tool} installer from ${url} to ${file} (curl exit ${download_status})."
+        if ((download_status == 23)); then
+            tools_warn "curl could not write the local download file. Check free space, inodes, write permissions and whether curl can access that temporary directory."
+        fi
         return 1
     fi
     if ! looks_like_shell_script "$file"; then
@@ -885,7 +903,7 @@ tools_main() {
         return 0
     fi
     check_tools_account
-    TOOLS_WORK_DIR=$(mktemp -d)
+    tools_prepare_work_dir
     install_selected_tools
     print_tools_summary
     if ((${#TOOLS_FAILED[@]} > 0)); then

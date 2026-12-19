@@ -179,6 +179,8 @@ install-agent-tools --list                # what is installed
 install-agent-tools --update              # later: run the installers again
 ```
 
+Temporary files go under `~/.cache/install-agent-tools` by default (or `$XDG_CACHE_HOME/install-agent-tools` when set). The script passes that location to vendor installers as `TMPDIR`, so their downloads use it too. An explicit `TMPDIR` overrides the default.
+
 Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. Claude Code, Codex and OpenCode also update themselves.
 
 - [Beads](https://github.com/gastownhall/beads) (`bd`) is an issue tracker for agents, kept in each project's `.beads/`. Every run hooks it into the installed agents, the same way for each, so Claude Code and Codex work alike. Each gets bd's hooks, which load Beads' workflow (`bd prime`) at session start and after compaction in projects that use Beads (in `~/.claude/settings.json` and `~/.codex/hooks.json`), and bd's Beads skill, which is for repositories that use Beads (in `~/.claude/skills/beads` and `~/.agents/skills/beads`). Their instruction files stay as they are; in other projects the agents only know from `~/AGENTS.md` that Beads is there. `bd setup --global` isn't used for this: it writes Beads' whole section into the instruction files. Each agent also gets its own name in bd, `claude` or `codex`, as `BEADS_ACTOR` in Claude Code's `env` in `~/.claude/settings.json` and in Codex's `[shell_environment_policy.set]` in `~/.codex/config.toml`. Both run as `agent`, so otherwise bd would record their claims under your git `user.name` and couldn't tell them apart: one agent could claim an issue the other is working on as if it were its own. A `BEADS_ACTOR` you set there yourself is kept, and `bd` in your own terminal still uses your name. bd's anonymous usage metrics are turned off; `bd metrics on` turns them back on. `~/AGENTS.md` tells the agents to start Beads in a project with `bd init --skip-agents`, which leaves the project's `AGENTS.md` alone too.
@@ -272,6 +274,14 @@ To undo it, log in as root on the provider's console and run `ufw allow 20202/tc
 
 ## Recovery
 
+- **`install-agent-tools` fails with curl error 23 when writing to `/tmp`:** if downloads into your home directory work, use a temporary directory there, as `agent`:
+
+  ```bash
+  mkdir -p "$HOME/.cache/install-agent-tools"
+  TMPDIR="$HOME/.cache/install-agent-tools" install-agent-tools --only mise --update
+  ```
+
+  Change `--only mise` to the tools you need. Newer copies of the script use the user's cache by default; update `/usr/local/bin/install-agent-tools` as described under Changing things later.
 - **Lost access over the tailnet:** log in as `app` over public SSH if it is still open, or as root on your provider's console (step 6 of Usage), then check `tailscale status`. If the server's node key was revoked, rejoin with a new tagged key: `sudo tailscale up --auth-key=file:/path/to/key --ssh`.
 - **A misbehaving agent:** as `app`, stop everything `agent` runs, herdr and rootless containers included, and keep it from starting at boot:
 
