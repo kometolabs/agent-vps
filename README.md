@@ -1,4 +1,4 @@
-# agent-vps
+# Agent VPS Setup
 
 > A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code, Codex and OpenCode) managed by [herdr](https://herdr.dev). `harden.sh` is kept identical to upstream so its fixes merge cleanly; the agent setup lives in `setup-agent-server.sh`.
 
