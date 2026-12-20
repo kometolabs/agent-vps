@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
+Based on secure-ubuntu-server 2.0.0.
+
 ### Added
 
 - OpenCode reads the agents' notes in every project through `~/.config/opencode/AGENTS.md`, a link to `~/AGENTS.md`, and `install-agent-tools` installs the Beads skill into `~/.config/opencode/skills/beads`, including when only OpenCode is selected.
@@ -47,5 +51,6 @@ Based on secure-ubuntu-server 2.0.0.
 
 - `install-agent-tools` links OpenCode's binary into `~/.local/bin`, the folder the other agent tools use, so non-interactive shells that don't source `~/.bashrc` find it too. `--list`, context7 status and updates, and repeat runs now see OpenCode.
 
-[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.0.0...HEAD
+[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.1.0...HEAD
+[1.1.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.1.0
 [1.0.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.0.0

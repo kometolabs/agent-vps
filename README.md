@@ -8,7 +8,7 @@ Run it once, first thing after creating your virtual server.
 
 __Written for Ubuntu 26.04 LTS. Other releases, including 24.04, are refused.__
 
-> Status: validated on a fresh Ubuntu 26.04 VM with a self-hosted [Headscale](https://github.com/juanfont/headscale) server in place of Tailscale's (install, account boundaries, resource limits, rootless Docker, network exposure, reboots, the agents' notes, Google Chrome with agent-browser, mise, Beads hooks, Codex rules, and the context7 registration with Claude Code, Codex and OpenCode), and on a real server with Tailscale's free Personal plan and herdr's desktop and phone apps (the tailnet policy, Tailscale SSH, HTTP and HTTPS previews, `install-agent-tools`, Claude Code and Codex in herdr, Beads hooked into both). Try it on a disposable server first.
+> Status: validated on a fresh Ubuntu 26.04 VM with a self-hosted [Headscale](https://github.com/juanfont/headscale) server in place of Tailscale's (install, account boundaries, resource limits, rootless Docker, network exposure, reboots, the agents' notes including OpenCode's link, Google Chrome with agent-browser, mise, Beads hooks and OpenCode's Beads skill, Codex rules, and the context7 registration with Claude Code, Codex and OpenCode), and on a real server with Tailscale's free Personal plan and herdr's desktop and phone apps (the tailnet policy, Tailscale SSH, HTTP and HTTPS previews, `install-agent-tools`, Claude Code and Codex in herdr, Beads hooked into both). Try it on a disposable server first.
 
 ## How it works
 
@@ -85,7 +85,7 @@ ssh root@your-server-ip
 The setup script runs `harden.sh` from the same folder, so download the whole repository at one revision:
 
 ```bash
-REV=agent-v1.0.0  # better: a commit SHA you have reviewed
+REV=agent-v1.1.0  # better: a commit SHA you have reviewed
 curl -fsSL -o agent-vps.tar.gz "https://github.com/kometolabs/agent-vps/archive/${REV}.tar.gz"
 mkdir agent-vps && tar -xzf agent-vps.tar.gz -C agent-vps --strip-components=1
 cd agent-vps
