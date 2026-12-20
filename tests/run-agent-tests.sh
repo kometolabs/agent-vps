@@ -521,6 +521,25 @@ check_eq "adds ~/.local/bin to PATH when it is missing" "0 /home/someone/.local/
 ) >"${TMP}/path_out"
 check_eq "leaves PATH alone when ~/.local/bin is on it" "1 /home/someone/.local/bin:/usr/bin" "$(cat "${TMP}/path_out")"
 
+echo "# OpenCode"
+opencode_home="${TMP}/opencode_home"
+# shellcheck disable=SC2016 # expanded by the test shell, not this one
+check "links OpenCode into ~/.local/bin and finds it without ~/.opencode/bin on PATH" bash -c '
+    HOME=$1
+    PATH=/usr/bin:/bin
+    AGENT_TOOLS_SOURCE_ONLY=1 source "$2"
+    use_local_bin
+    run_installer() {
+        mkdir -p "$HOME/.opencode/bin"
+        printf "#!/bin/sh\n" >"$HOME/.opencode/bin/opencode"
+        chmod +x "$HOME/.opencode/bin/opencode"
+    }
+    install_opencode || exit 1
+    [[ -L "$HOME/.local/bin/opencode" ]] || exit 2
+    [[ $(readlink "$HOME/.local/bin/opencode") == "$HOME/.opencode/bin/opencode" ]] || exit 3
+    [[ $(command -v opencode) == "$HOME/.local/bin/opencode" ]] || exit 4
+' _ "$opencode_home" "$TOOLS"
+
 echo "# mise"
 mkdir -p "${TMP}/mise_home"
 printf '%s\n' '# existing settings' >"${TMP}/mise_home/.bashrc"

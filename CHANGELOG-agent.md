@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-19
+## [1.0.0] - 2026-12-20
 
 Based on secure-ubuntu-server 2.0.0.
 
@@ -26,7 +26,7 @@ Based on secure-ubuntu-server 2.0.0.
   - Codex gets rules in `~/.codex/rules/agent-vps.rules` that let the commands its sandbox blocks run outside it without asking: `git worktree add` and `remove`, `git ls-remote`, Docker, agent-browser and `ss`. The file is replaced on every run; the rules Codex saves in `default.rules` are left alone.
 - `agent-home/`, whose files `setup-agent-server.sh` copies to `agent`'s home as `agent`. Its `AGENTS.md` tells every agent what the server offers (no sudo, mise for runtimes, rootless Docker, previews on ports 3000-3999, HTTPS through `app`, the resource limits, the shared account) and five working rules: context7 for docs, agent-browser for the browser, no actions on other systems without the user's consent, commands Codex can match to its rules (no `VAR=value` prefix, redirection, `$(...)` or heredoc, and rules cut before paths, IDs and ports), and on GitHub only reading, committing and pushing without asking. `~/.codex/AGENTS.md` links to it and `~/.claude/CLAUDE.md` imports it, so Codex and Claude Code read it in every project.
 - `tests/run-agent-tests.sh` for both scripts.
-- OpenCode (`opencode`) to the tools `install-agent-tools.sh` installs: its native binary from `opencode.ai` into `~/.opencode/bin`, without sudo, added to PATH in the shell's config files, and reported FAILED on a CPU it can't run on.
+- OpenCode (`opencode`) to the tools `install-agent-tools.sh` installs: its native binary from `opencode.ai` into `~/.opencode/bin`, without sudo, linked into `~/.local/bin` and added to PATH in the shell's config files, and reported FAILED on a CPU it can't run on.
 - README: the two accounts, the tailnet policy (Tailscale SSH as `agent` only; your devices reach the server on port 22, the SSH port, 443 and 3000-3999; the server can't connect to your devices), herdr, previews, credentials, recovery, a console-only root password and closing public SSH.
 
 ### Changed
@@ -34,6 +34,10 @@ Based on secure-ubuntu-server 2.0.0.
 - `install-agent-tools` uses the user's cache for temporary files by default and exports that location as `TMPDIR` for vendor installers. An explicit `TMPDIR` is respected. Download failures now report the destination and curl exit code, with guidance for local write failures.
 - Compared with `harden.sh` alone: the public HTTP and HTTPS openings are removed, so only the SSH port is public, and the rootful Docker daemon and containerd are disabled.
 - `SSH_PORT` can't be 22, which Tailscale SSH takes on the tailnet.
+
+### Fixed
+
+- `install-agent-tools` links OpenCode's binary into `~/.local/bin`, the folder the other agent tools use, so non-interactive shells that don't source `~/.bashrc` find it too. `--list`, context7 status and updates, and repeat runs now see OpenCode.
 
 [Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.0.0...HEAD
 [1.0.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.0.0

@@ -336,20 +336,18 @@ install_claude() { run_installer claude "$CLAUDE_INSTALLER_URL" bash; }
 install_codex() { run_installer codex "$CODEX_INSTALLER_URL" sh CODEX_NON_INTERACTIVE=1; }
 
 # OpenCode installs its native binary into ~/.opencode/bin and adds that
-# directory to PATH in the shell's config files, without sudo. It downloads a
-# platform binary, so it needs an x86-64 CPU with SSE4.2 and POPCNT (AVX2 on
-# older Macs); on an unsupported CPU the installer fails and opencode is
-# reported FAILED rather than left as a binary that won't start.
+# directory to PATH in ~/.bashrc, which non-interactive shells never source.
+# Link it into ~/.local/bin, which the other tools use and Ubuntu's ~/.profile
+# adds at login, so every shell finds it. It downloads a platform binary, so
+# it needs an x86-64 CPU with SSE4.2 and POPCNT (AVX2 on older Macs); on an
+# unsupported CPU the installer fails and opencode is reported FAILED rather
+# than left as a binary that won't start.
 install_opencode() {
     run_installer opencode "$OPENCODE_INSTALLER_URL" bash || return 1
+    [[ -x "${HOME}/.opencode/bin/opencode" ]] || return 1
+    mkdir -p "${HOME}/.local/bin" || return 1
+    ln -sfn -- "${HOME}/.opencode/bin/opencode" "${HOME}/.local/bin/opencode" || return 1
     hash -r
-    local bin="${HOME}/.opencode/bin"
-    case ":${PATH}:" in
-        *":${bin}:"*) ;;
-        *)
-            PATH="${bin}:${PATH}"
-            ;;
-    esac
     command -v opencode >/dev/null 2>&1
 }
 
@@ -875,10 +873,6 @@ print_tools_summary() {
     if tool_installed codex && tool_installed beads; then
         echo "  Hooks:  start codex and trust the hooks added here when it shows Hooks need"
         echo "          review. Codex runs no hook you haven't trusted."
-    fi
-    if tool_installed opencode && ! command -v opencode >/dev/null 2>&1; then
-        echo "  opencode:  ~/.opencode/bin is not on this shell's PATH yet. Open a new terminal,"
-        echo "          or run: export PATH=\"\$HOME/.opencode/bin:\$PATH\""
     fi
     if ((CONTEXT7_KEYLESS == 1)); then
         echo "  Key:    context7 runs without an API key, at low rate limits. To add a free key"
