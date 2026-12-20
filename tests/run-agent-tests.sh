@@ -298,9 +298,11 @@ mkdir -p "$FAKE_HOME"
 check "copies the files" in_fake_home install_agent_home
 check "copies ${AGENT_NOTES} to the agent's home" \
     cmp -s "${ROOT_DIR}/${AGENT_HOME_SRC}/${AGENT_NOTES}" "${TMP}/home/${AGENT_NOTES}"
-check "wires ${AGENT_NOTES} into Claude Code and Codex" in_fake_home link_agent_notes
+check "wires ${AGENT_NOTES} into Claude Code, Codex and OpenCode" in_fake_home link_agent_notes
 check_eq "links Codex's global instructions to it" "../${AGENT_NOTES}" "$(readlink "${TMP}/home/.codex/${AGENT_NOTES}")"
 check "Codex's link reaches it" cmp -s "${TMP}/home/${AGENT_NOTES}" "${TMP}/home/.codex/${AGENT_NOTES}"
+check_eq "links OpenCode's global instructions to it" "../../${AGENT_NOTES}" "$(readlink "${TMP}/home/.config/opencode/${AGENT_NOTES}")"
+check "OpenCode's link reaches it" cmp -s "${TMP}/home/${AGENT_NOTES}" "${TMP}/home/.config/opencode/${AGENT_NOTES}"
 check "Claude Code's user memory imports it" grep -qx "@~/${AGENT_NOTES}" "${TMP}/home/.claude/CLAUDE.md"
 FAKE_HOME="${TMP}/empty_home"
 mkdir -p "$FAKE_HOME"
@@ -886,6 +888,8 @@ case "$*" in
 esac
 EOF
     chmod +x "${beads_stubs}/bd"
+    printf '#!/bin/sh\nexit 0\n' >"${beads_stubs}/opencode"
+    chmod +x "${beads_stubs}/opencode"
     beads_home="${TMP}/beads_home"
     mkdir -p "${beads_home}/.claude" "${beads_home}/.codex"
     printf 'notes\n' >"${beads_home}/AGENTS.md"
@@ -905,7 +909,7 @@ EOF
         )
         beads_status+="$? "
     done
-    check_eq "hooks Beads into both agents, twice" "0 0 " "$beads_status"
+    check_eq "installs Beads for Claude Code, Codex and OpenCode, twice" "0 0 " "$beads_status"
     check_eq "turns off bd's usage metrics in the agent's home first" "${beads_home}|metrics off" "$(head -n 1 "$BD_LOG")"
     check_eq "turns them off in the scratch home before bd setup runs there" "metrics off" \
         "$(grep -v "^${beads_home}|" "$BD_LOG" | head -n 1 | cut -d'|' -f2)"
@@ -923,8 +927,25 @@ EOF
     check "installs bd's Beads skill for Codex" test -f "${beads_home}/.agents/skills/beads/SKILL.md"
     check "installs the same skill for Claude Code" \
         cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.claude/skills/beads/SKILL.md"
+    check "installs bd's Beads skill for OpenCode" test -f "${beads_home}/.config/opencode/skills/beads/SKILL.md"
+    check "installs the same skill for OpenCode" \
+        cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.config/opencode/skills/beads/SKILL.md"
     check_eq "names Claude Code claude in bd" claude "$(jq -r .env.BEADS_ACTOR "${beads_home}/.claude/settings.json")"
     check_eq "names Codex codex in bd, once" 1 "$(grep -cxF 'BEADS_ACTOR = "codex"' "${beads_home}/.codex/config.toml")"
+    export BD_LOG="${TMP}/bd_opencode.log"
+    only_opencode_home="${TMP}/beads_opencode_home"
+    mkdir -p "$only_opencode_home"
+    (
+        HOME=$only_opencode_home
+        PATH="${beads_stubs}:/usr/bin:/bin"
+        unset CODEX_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+        TOOLS_WORK_DIR=$(mktemp -d -p "$TMP")
+        cd "$HOME" && hook_beads >/dev/null 2>&1
+    )
+    only_opencode_status=$?
+    check_eq "installs the Beads skill when only OpenCode is installed" 0 "$only_opencode_status"
+    check "OpenCode receives the Beads skill without Claude Code or Codex" \
+        test -f "${only_opencode_home}/.config/opencode/skills/beads/SKILL.md"
     unset BD_LOG
 else
     echo "skip jq is not installed"

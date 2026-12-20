@@ -17,7 +17,7 @@ herdr runs every agent with the full access of the account it connects as; it is
 | Account | Used for | Can | Reached through |
 | --- | --- | --- | --- |
 | `app` | maintenance | everything (passwordless sudo) | `sshd` on your SSH port, with your GitHub SSH keys |
-| `agent` | herdr, Claude Code, Codex, dev servers | only its own files, within resource limits | Tailscale SSH on the tailnet, no key needed |
+| `agent` | herdr, Claude Code, Codex, OpenCode, dev servers | only its own files, within resource limits | Tailscale SSH on the tailnet, no key needed |
 
 - `agent` has no sudo, no access to Docker's root daemon, no SSH keys, and a home folder other users can't open. It can't read `app`'s files. Memory, CPU and process count for everything it runs are capped, so a runaway agent can't take the server down.
 - `agent` gets [rootless Docker](https://docs.docker.com/engine/security/rootless/) for databases, Redis and headless browsers. Container root maps to `agent`, not to root. The rootful Docker daemon and containerd are disabled.
@@ -36,8 +36,8 @@ herdr runs every agent with the full access of the account it connects as; it is
 - Installs the [GitHub CLI](https://cli.github.com) (`gh`) from GitHub's package repository, after checking its signing key against the SHA-256 GitHub publishes. If the key doesn't match or the installation fails, `gh` is skipped with a warning. You log it in as `agent` with a token of your choosing (see Log in once).
 - Removes the public HTTP and HTTPS openings that `harden.sh` adds.
 - Checks, as `agent`, that it can't use sudo, reach a Docker socket, read `app`'s home, sudoers or backups, or change Tailscale settings.
-- Copies [`install-agent-tools.sh`](install-agent-tools.sh) to `/usr/local/bin/install-agent-tools`, which `agent` can run later to install Claude Code, Codex, mise, agent-browser and its other tools.
-- Copies the files in [`agent-home/`](agent-home) to `agent`'s home. [`AGENTS.md`](agent-home/AGENTS.md) tells every agent what the server offers (no sudo, mise, rootless Docker, the preview ports, HTTPS, the resource limits) and a few working rules: context7 for docs, agent-browser for the browser, no actions on other systems without your consent, how Codex writes commands that run outside its sandbox, and what agents may do on GitHub. `~/.codex/AGENTS.md` links to it and `~/.claude/CLAUDE.md` imports it, so Codex and Claude Code read it in every project.
+- Copies [`install-agent-tools.sh`](install-agent-tools.sh) to `/usr/local/bin/install-agent-tools`, which `agent` can run later to install Claude Code, Codex, OpenCode, mise, agent-browser and its other tools.
+- Copies the files in [`agent-home/`](agent-home) to `agent`'s home. [`AGENTS.md`](agent-home/AGENTS.md) tells every agent what the server offers (no sudo, mise, rootless Docker, the preview ports, HTTPS, the resource limits) and a few working rules: context7 for docs, agent-browser for the browser, no actions on other systems without your consent, how Codex writes commands that run outside its sandbox, and what agents may do on GitHub. `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md` link to it and `~/.claude/CLAUDE.md` imports it, so Claude Code, Codex and OpenCode read it in every project.
 - Leaves the reboot to you.
 
 ## Before you start: Tailscale
@@ -174,7 +174,7 @@ In a terminal on the server as `agent`, for example a herdr terminal:
 
 ```bash
 install-agent-tools                       # Claude Code, Codex, OpenCode, Beads, herdr-core, mise, agent-browser, context7
-install-agent-tools --only claude,codex   # or just some of them
+install-agent-tools --only claude,codex,opencode   # or just some of them
 install-agent-tools --list                # what is installed
 install-agent-tools --update              # later: run the installers again
 ```
@@ -183,7 +183,7 @@ Temporary files go under `~/.cache/install-agent-tools` by default (or `$XDG_CAC
 
 Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. Claude Code, Codex and OpenCode also update themselves.
 
-- [Beads](https://github.com/gastownhall/beads) (`bd`) is an issue tracker for agents, kept in each project's `.beads/`. Every run hooks it into the installed agents, the same way for each, so Claude Code and Codex work alike. Each gets bd's hooks, which load Beads' workflow (`bd prime`) at session start and after compaction in projects that use Beads (in `~/.claude/settings.json` and `~/.codex/hooks.json`), and bd's Beads skill, which is for repositories that use Beads (in `~/.claude/skills/beads` and `~/.agents/skills/beads`). Their instruction files stay as they are; in other projects the agents only know from `~/AGENTS.md` that Beads is there. `bd setup --global` isn't used for this: it writes Beads' whole section into the instruction files. Each agent also gets its own name in bd, `claude` or `codex`, as `BEADS_ACTOR` in Claude Code's `env` in `~/.claude/settings.json` and in Codex's `[shell_environment_policy.set]` in `~/.codex/config.toml`. Both run as `agent`, so otherwise bd would record their claims under your git `user.name` and couldn't tell them apart: one agent could claim an issue the other is working on as if it were its own. A `BEADS_ACTOR` you set there yourself is kept, and `bd` in your own terminal still uses your name. bd's anonymous usage metrics are turned off; `bd metrics on` turns them back on. `~/AGENTS.md` tells the agents to start Beads in a project with `bd init --skip-agents`, which leaves the project's `AGENTS.md` alone too.
+- [Beads](https://github.com/gastownhall/beads) (`bd`) is an issue tracker for agents, kept in each project's `.beads/`. Every run hooks it into Claude Code and Codex, the same way for each, so they work alike, and installs its Beads skill for each installed agent (`~/.claude/skills/beads`, `~/.agents/skills/beads` and `~/.config/opencode/skills/beads`). Claude Code and Codex get bd's hooks, which load Beads' workflow (`bd prime`) at session start and after compaction in projects that use Beads (in `~/.claude/settings.json` and `~/.codex/hooks.json`); Beads has no OpenCode session hooks, so OpenCode loads the skill when it works with Beads. Their instruction files stay as they are; in other projects the agents only know from `~/AGENTS.md` that Beads is there. `bd setup --global` isn't used for this: it writes Beads' whole section into the instruction files. Claude Code and Codex also get their own names in bd, `claude` and `codex`, as `BEADS_ACTOR` in Claude Code's `env` in `~/.claude/settings.json` and in Codex's `[shell_environment_policy.set]` in `~/.codex/config.toml`. Both run as `agent`, so otherwise bd would record their claims under your git `user.name` and couldn't tell them apart: one agent could claim an issue the other is working on as if it were its own. A `BEADS_ACTOR` you set there yourself is kept, and `bd` in your own terminal still uses your name. bd's anonymous usage metrics are turned off; `bd metrics on` turns them back on. `~/AGENTS.md` tells the agents to start Beads in a project with `bd init --skip-agents`, which leaves the project's `AGENTS.md` alone too.
 
   bd 1.4.0's amd64 release only starts on CPUs with x86-64-v3 (AVX2), unlike 1.3.4. This is a regression from C code its build links in ([#8779](https://github.com/gastownhall/beads/issues/8779)), not a choice by the Beads maintainers. Most current servers have v3, but some virtual machines hide it, such as Proxmox's default CPU type. `ld.so --help | grep x86-64-v3` shows `supported` when the server has it. Without it, `install-agent-tools` reports beads as FAILED rather than leaving a `bd` that doesn't start; run `install-agent-tools --only beads --update` once a fixed release is out.
 - [mise](https://mise.jdx.dev) installs language runtimes and CLI tools per user and per project, without sudo: Node, Python, Go and more. Node LTS and [uv](https://docs.astral.sh/uv/) become the defaults, and `~/.bashrc` gets mise's activation line, so a terminal opened afterwards has the versions each project asks for. `~/AGENTS.md` tells the agents to pin a project's versions with `mise use`.
@@ -199,6 +199,9 @@ On a server set up before `install-agent-tools` existed, add it as `app` from a 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash
 curl -fsSL https://chatgpt.com/codex/install.sh | sh
+# OpenCode's installer updates ~/.bashrc; link it into ~/.local/bin for all shells
+curl -fsSL https://opencode.ai/v2/install | bash
+mkdir -p ~/.local/bin && ln -sfn ~/.opencode/bin/opencode ~/.local/bin/opencode
 ```
 
 Log in once:
@@ -231,7 +234,7 @@ Every agent can read everything in `agent`'s home, so give the account only what
 
 - Use narrow, short-lived credentials: for example an expiring token of a GitHub account that is a collaborator only on the repositories the agents work on, or a deploy key per repository.
 - Never copy `app`'s SSH keys, your personal keys, or cloud administrator credentials into `agent`'s home.
-- Keep a list of what you gave it, the context7 API key included. To revoke: delete the tokens where they were issued (GitHub settings, cloud console, the context7 dashboard), remove the agents' GitHub account from your repositories, log the agents out (`/logout` in Claude Code, `codex logout`), and remove the server from the tailnet in the Tailscale admin console if needed.
+- Keep a list of what you gave it, the context7 API key included. To revoke: delete the tokens where they were issued (GitHub settings, cloud console, the context7 dashboard), remove the agents' GitHub account from your repositories, log the agents out (`/logout` in Claude Code, `codex logout`, `opencode auth logout`), and remove the server from the tailnet in the Tailscale admin console if needed.
 
 ## Previews of web apps
 
@@ -326,18 +329,19 @@ The script doesn't manage the server after its run. Files it writes, besides tho
 - `/etc/hostname` and the `127.0.1.1` line in `/etc/hosts`: the server's name.
 - `/etc/cloud/cloud.cfg.d/99-agent-vps-hostname.cfg`: keeps cloud-init from restoring the provider's name.
 - `/usr/local/bin/install-agent-tools`: a copy of `install-agent-tools.sh`. Replace it with a newer revision's copy as `app`: `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`.
-- `/home/agent/AGENTS.md`, `/home/agent/.codex/AGENTS.md` (a link to it) and `/home/agent/.claude/CLAUDE.md`: the agents' notes, from `agent-home/`. They belong to `agent`; add your own notes to `~/AGENTS.md`.
+- `/home/agent/AGENTS.md`, `/home/agent/.codex/AGENTS.md` and `/home/agent/.config/opencode/AGENTS.md` (links to it) and `/home/agent/.claude/CLAUDE.md`: the agents' notes, from `agent-home/`. They belong to `agent`; add your own notes to `~/AGENTS.md`.
 
 On a server set up before `agent-home/` existed, add the notes as `app` from a download of the repository (step 2 of Usage):
 
 ```bash
 sudo -u agent tee /home/agent/AGENTS.md >/dev/null <agent-home/AGENTS.md
-sudo -u agent mkdir -p /home/agent/.codex /home/agent/.claude
+sudo -u agent mkdir -p /home/agent/.codex /home/agent/.config/opencode /home/agent/.claude
 sudo -u agent ln -s ../AGENTS.md /home/agent/.codex/AGENTS.md
+sudo -u agent ln -s ../../AGENTS.md /home/agent/.config/opencode/AGENTS.md
 echo '@~/AGENTS.md' | sudo -u agent tee -a /home/agent/.claude/CLAUDE.md >/dev/null
 ```
 
-If `/home/agent/.codex/AGENTS.md` already exists, the link fails: move its lines to the end of `/home/agent/AGENTS.md`, delete it and run the `ln` line again.
+If `/home/agent/.codex/AGENTS.md` or `/home/agent/.config/opencode/AGENTS.md` already exists, the link fails: move its lines to the end of `/home/agent/AGENTS.md`, delete it and run the `ln` line again.
 
 On a server set up before the script installed Chrome, install it as `app`. Its package adds Google's repository, so `apt upgrade` keeps it current:
 

@@ -752,28 +752,37 @@ set_codex_beads_actor() {
     esac
 }
 
+# Copies the Beads skill from the scratch home $2 to the skills folder $1,
+# replacing the one an earlier run put there.
+install_beads_skill() {
+    local skills=$1 scratch=$2
+    mkdir -p -- "$skills" || return 1
+    rm -rf -- "${skills}/beads" && cp -R -- "${scratch}/.agents/skills/beads" "${skills}/"
+}
+
 # Gives one agent Beads: bd's hooks from $2 added to its hooks file $1, and
 # the Beads skill from the scratch home $4 in its skills folder $3, replacing
 # the one an earlier run put there.
 hook_beads_into() {
     local hooks=$1 beads_hooks=$2 skills=$3 scratch=$4
-    mkdir -p "$(dirname -- "$hooks")" "$skills" || return 1
+    mkdir -p "$(dirname -- "$hooks")" || return 1
     add_beads_hooks "$hooks" "$beads_hooks" || return 1
-    rm -rf -- "${skills}/beads" && cp -R -- "${scratch}/.agents/skills/beads" "${skills}/"
+    install_beads_skill "$skills" "$scratch"
 }
 
-# Hooks Beads into the agents that are installed, on every run, and the
-# same way for each, so they work alike. Each gets bd's hooks, which
-# load Beads' workflow (`bd prime`) at session start and after compaction in
-# projects that use Beads, and bd's Beads skill, which is for repositories
-# that use Beads, and its own name in bd (BEADS_ACTOR: claude or codex). Their
-# instruction files are left alone; ~/AGENTS.md, which both read, says that
-# Beads is there. bd's usage metrics are turned off.
-# Adding bd's hooks to the agents' files needs jq, which harden.sh installs.
+# Hooks Beads into Claude Code and Codex when installed, the same way for
+# each, so they work alike, and installs bd's Beads skill for OpenCode too.
+# Claude Code and Codex get bd's hooks, which load Beads' workflow (`bd prime`)
+# at session start and after compaction in projects that use Beads, and their
+# own names in bd (BEADS_ACTOR: claude or codex). OpenCode has no bd hooks, so
+# it gets the Beads skill in its global skills folder. Their instruction files
+# are left alone; ~/AGENTS.md, which all three read, says that Beads is there.
+# bd's usage metrics are turned off. Adding bd's hooks needs jq, which
+# harden.sh installs.
 hook_beads() {
     local status=0 scratch="${TOOLS_WORK_DIR}/beads-home"
     bd metrics off </dev/null >/dev/null || tools_warn "Could not turn off bd's usage metrics; run bd metrics off."
-    if ! tool_installed claude && ! tool_installed codex; then
+    if ! tool_installed claude && ! tool_installed codex && ! tool_installed opencode; then
         return 0
     fi
     if ! command -v jq >/dev/null 2>&1; then
@@ -792,6 +801,10 @@ hook_beads() {
         hook_beads_into "$(codex_dir)/hooks.json" "${scratch}/.codex/hooks.json" \
             "${HOME}/.agents/skills" "$scratch" || status=1
         set_codex_beads_actor || status=1
+    fi
+    if tool_installed opencode; then
+        tools_log "Installing Beads skill for OpenCode"
+        install_beads_skill "$(opencode_config_dir)/skills" "$scratch" || status=1
     fi
     return "$status"
 }

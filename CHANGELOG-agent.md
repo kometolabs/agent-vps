@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- OpenCode reads the agents' notes in every project through `~/.config/opencode/AGENTS.md`, a link to `~/AGENTS.md`, and `install-agent-tools` installs the Beads skill into `~/.config/opencode/skills/beads`, including when only OpenCode is selected.
+
+### Changed
+
+- README lists OpenCode alongside Claude Code and Codex throughout, including the manual install command and its `~/.local/bin/opencode` link, logout command, and agent notes setup.
+
 ## [1.0.0] - 2026-12-20
 
 Based on secure-ubuntu-server 2.0.0.
