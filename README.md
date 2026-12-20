@@ -248,6 +248,8 @@ To reopen public SSH, log in as root on the provider's console and run `ufw allo
 
 ## Updates and recovery
 
+See [rolling out updates](docs/updates.md) for the full release runbook and who does what. In short:
+
 As `app`, update system packages with `sudo apt update && sudo apt upgrade`. Ubuntu security updates follow the existing unattended-upgrades policy; third-party repositories require these manual updates. Keep Chrome current because agents open untrusted pages.
 
 As `agent`, run `install-agent-tools --update` for its tools; agents also update themselves, and herdr-core has `hc update`. Setup runs once and does not manage subsequent server changes.

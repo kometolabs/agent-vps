@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Simplified the README and moved detailed guidance to `docs/`.
+- Added `docs/updates.md`, a rollout runbook for existing servers that maps which account, `app` or `agent`, performs each update step.
 
 ## [1.1.0] - 2026-12-20
 

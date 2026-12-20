@@ -1,6 +1,6 @@
 # Operations and recovery
 
-See the [README](../README.md) for first-time setup, previews, security limits, and updates. Commands that change the host run as `app` unless stated otherwise.
+See the [README](../README.md) for first-time setup, previews, security limits, and updates, and [rolling out updates](updates.md) for the release runbook. Commands that change the host run as `app` unless stated otherwise.
 
 ## Validation coverage
 
