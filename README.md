@@ -1,44 +1,40 @@
 # Agent VPS Setup
 
-> A fork of [secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server) that prepares a server for coding agents (Claude Code, Codex and OpenCode) managed by [herdr](https://herdr.dev). `harden.sh` is kept identical to upstream so its fixes merge cleanly; the agent setup lives in `setup-agent-server.sh`.
+> Turn a fresh Ubuntu VPS into a hardened home for Claude Code, Codex, and OpenCode, managed with [herdr](https://herdr.dev) over [Tailscale](https://tailscale.com).
 
-One run turns a fresh Ubuntu server into a place where coding agents can work on their own, reachable from herdr's desktop and phone apps over [Tailscale](https://tailscale.com), without giving the agents control of the server.
+**Requires a fresh Ubuntu 26.04 LTS server. Run once, before installing other software.** Other Ubuntu releases, including 24.04, are refused.
 
-Run it once, first thing after creating your virtual server.
+Validated on a fresh Ubuntu 26.04 VM and a real VPS with Tailscale and herdr. Test on a disposable server first. See [validation coverage](docs/operations.md#validation-coverage) for details.
 
-__Written for Ubuntu 26.04 LTS. Other releases, including 24.04, are refused.__
-
-> Status: validated on a fresh Ubuntu 26.04 VM with a self-hosted [Headscale](https://github.com/juanfont/headscale) server in place of Tailscale's (install, account boundaries, resource limits, rootless Docker, network exposure, reboots, the agents' notes including OpenCode's link, Google Chrome with agent-browser, mise, Beads hooks and OpenCode's Beads skill, Codex rules, and the context7 registration with Claude Code, Codex and OpenCode), and on a real server with Tailscale's free Personal plan and herdr's desktop and phone apps (the tailnet policy, Tailscale SSH, HTTP and HTTPS previews, `install-agent-tools`, Claude Code and Codex in herdr, Beads hooked into both). Try it on a disposable server first.
+[Setup](#before-you-start) · [Agent tools](#set-up-herdr-and-the-agents) · [Previews](#previews-of-web-apps) · [Security](#security-model-and-limits) · [Recovery](docs/operations.md#recovery)
 
 ## How it works
 
-herdr runs every agent with the full access of the account it connects as; it is not a sandbox. So the server has two accounts, and the unprivileged one is the sandbox:
+herdr runs agents with the permissions of the account it connects as. This setup separates administration from agent work:
 
-| Account | Used for | Can | Reached through |
+| Account | Purpose | Permissions | Access |
 | --- | --- | --- | --- |
-| `app` | maintenance | everything (passwordless sudo) | `sshd` on your SSH port, with your GitHub SSH keys |
-| `agent` | herdr, Claude Code, Codex, OpenCode, dev servers | only its own files, within resource limits | Tailscale SSH on the tailnet, no key needed |
+| `app` | Server maintenance | Full administrator, passwordless sudo | `sshd` on your SSH port, using your GitHub SSH keys |
+| `agent` | herdr, coding agents, dev servers | Unprivileged account with resource limits | Tailscale SSH on the tailnet, no key needed |
 
-- `agent` has no sudo, no access to Docker's root daemon, no SSH keys, and a home folder other users can't open. It can't read `app`'s files. Memory, CPU and process count for everything it runs are capped, so a runaway agent can't take the server down.
-- `agent` gets [rootless Docker](https://docs.docker.com/engine/security/rootless/) for databases, Redis and headless browsers. Container root maps to `agent`, not to root. The rootful Docker daemon and containerd are disabled.
-- Nothing is public except your SSH port. herdr, agents and web app previews are reached over your tailnet, and the tailnet policy decides what your devices can reach: Tailscale SSH as `agent` (port 22), `sshd` for `app` (your SSH port), previews (3000-3999) and HTTPS previews that `app` serves (443). The server can't open connections to your other devices.
+The setup:
 
-## What it does
+- Runs upstream's [`harden.sh`](harden.sh): package upgrades, SSH key login, UFW, Fail2ban, and shared memory hardening.
+- Joins Tailscale with a tagged auth key and enables Tailscale SSH. Application ports stay private; admin SSH remains public initially.
+- Creates `agent` with memory, CPU, and process limits, and checks its access restrictions.
+- Sets up [rootless Docker](https://docs.docker.com/engine/security/rootless/) for databases and browsers; disables the rootful Docker daemon and containerd.
+- Installs Google Chrome and GitHub CLI, and copies the tools installer and shared agent instructions into place. Chrome and GitHub CLI failures produce warnings; see [installation details](docs/operations.md#setup-details) and [manual installation](docs/operations.md#changing-things-later).
 
-`setup-agent-server.sh` checks everything it can before changing anything, then:
+All agents share `agent`'s files and credentials. Read [Security model and limits](#security-model-and-limits) before giving them access to repositories or services.
 
-- Runs [`harden.sh`](harden.sh) unchanged: package upgrade, the `app` user with your GitHub SSH keys, SSH on your port with key login only, UFW, Fail2ban, Docker, shared memory hardening. See [upstream](https://github.com/kkomelin/secure-ubuntu-server) for details.
-- Renames the server to `agent-vps`, or `TS_HOSTNAME`, before Tailscale first starts. Providers' default names often give away the plan, RAM and data center, Tailscale keeps the OS hostname in the machine's details, and the machine name ends up in public certificate logs if you turn on HTTPS. cloud-init is told to keep the new name across reboots.
-- Installs Tailscale from its package repository and joins your tailnet with Tailscale SSH, using a one-time tagged auth key. If the server comes up without a tag, it is logged out again and the script stops: an untagged server would match Tailscale's default SSH rule, which lets its owner log in as any user, root included.
-- Creates the `agent` user and caps its user slice: `MemoryMax=85%`, `CPUQuota` of 90% of all cores, `TasksMax=8192`. It checks in the kernel's cgroup files that the limits are in force.
-- Disables the rootful Docker daemon and containerd, and sets up rootless Docker for `agent`.
-- Installs Google Chrome from Google's package repository for [agent-browser](https://agent-browser.dev), and checks that it starts headless as `agent`. The Chrome that agent-browser downloads itself can't start its sandbox here: Ubuntu's AppArmor lets only programs with a profile create the user namespaces the sandbox needs, and Ubuntu's profiles cover `/opt/google/chrome`. On architectures other than amd64 and arm64, Chrome is skipped with a warning, as it is when its installation fails.
-- Installs the [GitHub CLI](https://cli.github.com) (`gh`) from GitHub's package repository, after checking its signing key against the SHA-256 GitHub publishes. If the key doesn't match or the installation fails, `gh` is skipped with a warning. You log it in as `agent` with a token of your choosing (see Log in once).
-- Removes the public HTTP and HTTPS openings that `harden.sh` adds.
-- Checks, as `agent`, that it can't use sudo, reach a Docker socket, read `app`'s home, sudoers or backups, or change Tailscale settings.
-- Copies [`install-agent-tools.sh`](install-agent-tools.sh) to `/usr/local/bin/install-agent-tools`, which `agent` can run later to install Claude Code, Codex, OpenCode, mise, agent-browser and its other tools.
-- Copies the files in [`agent-home/`](agent-home) to `agent`'s home. [`AGENTS.md`](agent-home/AGENTS.md) tells every agent what the server offers (no sudo, mise, rootless Docker, the preview ports, HTTPS, the resource limits) and a few working rules: context7 for docs, agent-browser for the browser, no actions on other systems without your consent, how Codex writes commands that run outside its sandbox, and what agents may do on GitHub. `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md` link to it and `~/.claude/CLAUDE.md` imports it, so Claude Code, Codex and OpenCode read it in every project.
-- Leaves the reboot to you.
+## Before you start
+
+You need:
+
+- A fresh **Ubuntu 26.04 LTS** server with root SSH access. The script refuses an existing `app` or `agent` account or a previous `harden.sh` run. After a partial failure, start again on a fresh server.
+- A GitHub account with at least one [SSH key](https://github.com/settings/keys); its keys are installed for `app`.
+- Tailscale on your laptop and phone, configured below.
+- Your chosen SSH port allowed in your provider's firewall, if it has one. The default is `20202`.
 
 ## Before you start: Tailscale
 
@@ -60,7 +56,7 @@ The free Personal plan is enough.
        // No grant has tag:agent-server as its source, so the server can't connect to your devices.
      ],
      "ssh": [
-       // Tailscale SSH lands only in the sandboxed agent account, never in app or root.
+       // Tailscale SSH lands only in the unprivileged agent account, never in app or root.
        { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:agent-server"], "users": ["agent"] }
      ]
    }
@@ -72,8 +68,6 @@ The free Personal plan is enough.
 
 ## Usage
 
-> Your GitHub account must have at least one [SSH key](https://github.com/settings/keys) added; `harden.sh` installs those keys for `app`.
-
 ### 1. SSH into your fresh server as root
 
 ```bash
@@ -82,7 +76,7 @@ ssh root@your-server-ip
 
 ### 2. Download a revision you have reviewed
 
-The setup script runs `harden.sh` from the same folder, so download the whole repository at one revision:
+Download the whole repository at one revision: the setup needs `harden.sh` beside it.
 
 ```bash
 REV=agent-v1.1.0  # better: a commit SHA you have reviewed
@@ -92,8 +86,6 @@ cd agent-vps
 less setup-agent-server.sh harden.sh
 ```
 
-There is no `curl | bash` one-liner, because the script needs `harden.sh` next to it.
-
 ### 3. Optionally set environment variables
 
 ```bash
@@ -101,18 +93,16 @@ export GITHUB_USERNAME=your_username
 export SSH_PORT=20202
 ```
 
-The script asks for anything that isn't set. It asks for the Tailscale auth key without showing it; don't put the key on a command line, where it would land in your shell history. `SSH_PORT` defaults to `20202` and can't be 22, which Tailscale SSH takes on the tailnet, or 80 and 443.
+The script prompts for missing values and asks for the Tailscale auth key without displaying it. Keep that key off the command line and out of shell history. `SSH_PORT` cannot be 22 (used by Tailscale SSH), 80, or 443.
 
-Optional settings:
-
-| Variable | Default | Meaning |
+| Optional variable | Default | Meaning |
 | --- | --- | --- |
-| `TS_HOSTNAME` | `agent-vps` | The server's hostname and MagicDNS name, `<server-name>` below. Lowercase letters, digits and hyphens |
-| `AGENT_MEMORY_MAX` | `85%` | Memory for everything `agent` runs: a share of RAM, bytes such as `6G`, or `infinity` |
-| `AGENT_CPU_QUOTA` | 90% of all cores | CPU time as a percentage of one core, so `200%` is two cores |
-| `AGENT_TASKS_MAX` | `8192` | Processes and threads, or `infinity` |
+| `TS_HOSTNAME` | `agent-vps` | Hostname and MagicDNS name; lowercase letters, digits, and hyphens |
+| `AGENT_MEMORY_MAX` | `85%` | Memory limit: percentage, bytes such as `6G`, or `infinity` |
+| `AGENT_CPU_QUOTA` | 90% of all cores | CPU time as a percentage of one core; `200%` is two cores |
+| `AGENT_TASKS_MAX` | `8192` | Process and thread limit, or `infinity` |
 
-Running several servers: give each its own `TS_HOSTNAME`, for example `agents-1` and `agents-2`. With the default, every server is called `agent-vps` and Tailscale renames repeats to `agent-vps-1`, `agent-vps-2` in the order they join, so the tailnet name no longer matches the server's hostname. The tailnet policy applies to every server tagged `tag:agent-server`, and the servers can't reach each other. Each needs its own one-time auth key.
+For multiple servers, choose a unique `TS_HOSTNAME` and a separate one-time auth key for each. Otherwise, Tailscale adds suffixes to duplicate names. The policy covers every server tagged `tag:agent-server` and prevents connections between them.
 
 ### 4. Run the setup script
 
@@ -120,11 +110,11 @@ Running several servers: give each its own `TS_HOSTNAME`, for example `agents-1`
 bash setup-agent-server.sh
 ```
 
-It prints `harden.sh`'s summary in the middle and its own at the end, with the server's MagicDNS name.
+The final summary includes the server's MagicDNS name, used as `<server-name>` below. The script leaves rebooting to you.
 
 ### 5. Check your logins before closing the root session
 
-__Keep the root session open.__ From your laptop, with Tailscale connected, check all three logins. The first time, each asks you to accept the host key.
+**Keep the root session open.** From your laptop, with Tailscale connected, check all three logins and accept their host keys:
 
 ```bash
 ssh -p 20202 app@your-server-ip          # admin, over the internet
@@ -132,17 +122,19 @@ ssh -p 20202 app@<server-name>           # admin, over the tailnet
 ssh agent@<server-name>                  # agent, through Tailscale SSH
 ```
 
-As `app`, `sudo -n true && echo "sudo works"` should print `sudo works`. As `agent`, `sudo -n true` should fail. If a login fails, check the tailnet policy and that your provider's firewall allows the SSH port. If you have lost the root session, use your provider's rescue system or root password reset.
+Replace `20202` with your configured SSH port throughout these examples.
+
+As `app`, `sudo -n true && echo "sudo works"` should succeed. As `agent`, `sudo -n true` should fail. For connection failures, check the tailnet policy and provider firewall. If you lose the root session, use the provider's console, rescue system, or root password reset.
 
 ### 6. Set a password for your provider's console
 
-Your provider's web console is a virtual screen and keyboard: it asks for a password, and SSH keys don't work there. No account has one yet: `harden.sh` creates `app` without a password, and providers usually set none for root when the server is created with an SSH key. So the console can't be used for recovery until you set one. In the root session:
+The provider's console requires a password; SSH keys do not work there. In the root session:
 
 ```bash
 passwd
 ```
 
-Use a strong, unique password and keep it in your password manager. It works only on the console, because SSH still refuses root logins and passwords. Log in once on your provider's console to check it. Anyone who can open that console controls the server through your provider account anyway, so protect the account with two-factor authentication.
+Store a strong, unique password in your password manager, then test it on the provider's console. SSH still refuses root login and passwords. Protect your provider account with two-factor authentication: console access gives control of the server.
 
 ### 7. Reboot when convenient
 
@@ -150,225 +142,124 @@ Use a strong, unique password and keep it in your password manager. It works onl
 sudo reboot
 ```
 
-After the reboot, `agent`'s rootless Docker starts on its own.
+`agent`'s rootless Docker starts automatically after reboot.
 
 ## Set up herdr and the agents
 
 ### Add the server to herdr
 
-herdr's apps reach the server through `hc` (herdr-core) on the server, running as `agent`. From your laptop, with herdr installed:
+From your laptop, with herdr installed:
 
 ```bash
 hc machine add agent@<server-name> --name agents
 ```
 
-It asks before copying `hc` to the server. You can also install it yourself as `agent`, with `install-agent-tools` (below) or `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`. The desktop app's add-machine dialog takes the same target. On the phone, keep the Tailscale app connected and add the machine as `agent@<server-name>`.
+herdr asks before copying `hc` (herdr-core) to the server. You can also install it as `agent` with `install-agent-tools --only herdr`. The desktop add-machine dialog and phone app use the same target, `agent@<server-name>`; keep Tailscale connected on the phone.
 
-herdr's server runs as a systemd user service of `agent`, within its resource limits, and keeps running when you disconnect, so agents keep working. A reboot stops it; the next connection starts it again, and agents that support it resume their sessions.
+herdr runs as `agent`'s systemd user service, within its resource limits. It keeps agents working after you disconnect. After a reboot, the next connection starts it again; agents that support session resumption can resume.
 
-herdr terminals have the full user session environment. A plain `ssh agent@<server-name>` shell, which Tailscale SSH starts through `su`, lacks `XDG_RUNTIME_DIR`, so `systemctl --user` fails there until you run `export XDG_RUNTIME_DIR=/run/user/$(id -u)`. Docker works in both.
+### Install the tools as `agent`
 
-### Install the agent tools as `agent`
-
-In a terminal on the server as `agent`, for example a herdr terminal:
+In a herdr terminal on the server:
 
 ```bash
-install-agent-tools                       # Claude Code, Codex, OpenCode, Beads, herdr-core, mise, agent-browser, context7
-install-agent-tools --only claude,codex,opencode   # or just some of them
-install-agent-tools --list                # what is installed
-install-agent-tools --update              # later: run the installers again
+install-agent-tools                             # install all tools below
+install-agent-tools --only claude,codex,opencode  # select tools
+install-agent-tools --list                       # show installed tools
+install-agent-tools --update                     # rerun installers to update
 ```
 
-Temporary files go under `~/.cache/install-agent-tools` by default (or `$XDG_CACHE_HOME/install-agent-tools` when set). The script passes that location to vendor installers as `TMPDIR`, so their downloads use it too. An explicit `TMPDIR` overrides the default.
+Tools come from vendor installers or packages and live in `agent`'s home. Existing tools are skipped unless updating. The installer refuses root and accounts with administrator or Docker-group access.
 
-Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. Claude Code, Codex and OpenCode also update themselves.
+| Tool | Purpose |
+| --- | --- |
+| Claude Code, Codex, OpenCode | Coding agents |
+| [Beads](https://github.com/gastownhall/beads) | Issue tracking, with agent skills and Claude Code/Codex hooks |
+| herdr-core (`hc`) | Connect the server to herdr's apps |
+| [mise](https://mise.jdx.dev) | Per-project runtimes; Node LTS and [uv](https://docs.astral.sh/uv/) are installed as defaults |
+| [agent-browser](https://agent-browser.dev) | Browser automation using the system Chrome |
+| [Context7](https://context7.com) | Current library docs via MCP, registered with all three agents |
 
-- [Beads](https://github.com/gastownhall/beads) (`bd`) is an issue tracker for agents, kept in each project's `.beads/`. Every run hooks it into Claude Code and Codex, the same way for each, so they work alike, and installs its Beads skill for each installed agent (`~/.claude/skills/beads`, `~/.agents/skills/beads` and `~/.config/opencode/skills/beads`). Claude Code and Codex get bd's hooks, which load Beads' workflow (`bd prime`) at session start and after compaction in projects that use Beads (in `~/.claude/settings.json` and `~/.codex/hooks.json`); Beads has no OpenCode session hooks, so OpenCode loads the skill when it works with Beads. Their instruction files stay as they are; in other projects the agents only know from `~/AGENTS.md` that Beads is there. `bd setup --global` isn't used for this: it writes Beads' whole section into the instruction files. Claude Code and Codex also get their own names in bd, `claude` and `codex`, as `BEADS_ACTOR` in Claude Code's `env` in `~/.claude/settings.json` and in Codex's `[shell_environment_policy.set]` in `~/.codex/config.toml`. Both run as `agent`, so otherwise bd would record their claims under your git `user.name` and couldn't tell them apart: one agent could claim an issue the other is working on as if it were its own. A `BEADS_ACTOR` you set there yourself is kept, and `bd` in your own terminal still uses your name. bd's anonymous usage metrics are turned off; `bd metrics on` turns them back on. `~/AGENTS.md` tells the agents to start Beads in a project with `bd init --skip-agents`, which leaves the project's `AGENTS.md` alone too.
+Context7 works without an account at shared, low rate limits. For higher limits, create a [free API key](https://context7.com/dashboard?tab=settings) and paste it when prompted; Enter skips it. Add or change it later with `install-agent-tools --only context7 --update`.
 
-  bd 1.4.0's amd64 release only starts on CPUs with x86-64-v3 (AVX2), unlike 1.3.4. This is a regression from C code its build links in ([#8779](https://github.com/gastownhall/beads/issues/8779)), not a choice by the Beads maintainers. Most current servers have v3, but some virtual machines hide it, such as Proxmox's default CPU type. `ld.so --help | grep x86-64-v3` shows `supported` when the server has it. Without it, `install-agent-tools` reports beads as FAILED rather than leaving a `bd` that doesn't start; run `install-agent-tools --only beads --update` once a fixed release is out.
-- [mise](https://mise.jdx.dev) installs language runtimes and CLI tools per user and per project, without sudo: Node, Python, Go and more. Node LTS and [uv](https://docs.astral.sh/uv/) become the defaults, and `~/.bashrc` gets mise's activation line, so a terminal opened afterwards has the versions each project asks for. `~/AGENTS.md` tells the agents to pin a project's versions with `mise use`.
-- [agent-browser](https://agent-browser.dev) lets agents open, click through and screenshot pages. It is installed with mise's Node into `~/.local`, as its native binary, so it runs without Node on PATH. It drives the system Google Chrome from the setup script; `agent-browser install` would download a Chrome that can't start its sandbox here.
-- [context7](https://context7.com) is a hosted MCP server with current library docs, registered with Claude Code, Codex and OpenCode. It works without an account at low rate limits, which every agent on the server shares. For higher limits, sign up at [context7.com/dashboard](https://context7.com/dashboard?tab=settings), create a free API key, and paste it when `install-agent-tools` asks; Enter skips it. To add or change the key later: `install-agent-tools --only context7 --update`.
+See the [tool reference](docs/agent-tools.md) for integration details, Beads CPU compatibility, and Codex command approvals.
 
-  For OpenCode, registration uses `opencode mcp add --global`. Status checks read the global configuration sources from `opencode --standalone debug config`, using jq (installed by the server setup) to inspect its JSON output. A fresh temporary server reads the saved config without relying on the MCP listing, which can be empty during startup. OpenCode handles its JSON/JSONC files and preserves comments; registration does not start an OAuth login. Without a new key, an existing registration is left untouched. If both global `opencode.json` and `opencode.jsonc` exist in `~/.config/opencode` (respecting `XDG_CONFIG_HOME`), consolidate them into one file before changing the registration: the CLI writes JSON first, while JSONC takes precedence when OpenCode loads them. The script refuses that ambiguous write.
+### Log in once
 
-Codex runs commands in its `workspace-write` sandbox, which has no network, so no sockets, not even to localhost, and keeps `.git` read-only. So the commands `~/AGENTS.md` tells agents to use fail there: Docker, agent-browser, `ss`, `git worktree`, `git ls-remote`, and also dev servers, tests that open sockets and installs. Codex asks you to run each one outside the sandbox, and an agent started unattended waits until you answer. When Codex is selected, `install-agent-tools` writes rules that let these run without asking to `~/.codex/rules/agent-vps.rules`, and replaces that file on every run. Each rule allows every command that starts with its words, such as `docker` or `git worktree add`, so it ends before the paths, container names, browser sessions and ports that change from run to run. Commands a project needs, such as `mise exec -- pnpm`, go in `~/.codex/rules/default.rules`, where Codex also saves the commands you approve for good; check what it saved there, and cut a rule that ends in a path, ID or port back to the words before it. Codex checks no rule for a command with a `VAR=value` prefix, redirection, `$(...)` or a heredoc, so approve those once, never for good; `~/AGENTS.md` tells Codex to avoid them. `codex execpolicy check --rules ~/.codex/rules/agent-vps.rules -- docker ps` shows what a command gets. Codex reads its rules when a session starts.
+- **Claude Code:** run `claude`. If no browser opens, follow its login URL on your laptop and paste the code back. Trust the project folder when prompted so its Beads hooks can run.
+- **Codex:** run `codex login --device-auth`, then `codex`. At **Hooks need review**, review and trust the installed Beads hooks. Hooks that change require approval again.
+- **OpenCode:** run `opencode`, then `/connect` to select a provider and supply its API key. Free models are available without connecting your own provider.
 
-On a server set up before `install-agent-tools` existed, add it as `app` from a download of the repository (step 2 of Usage): `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`. Or install the tools by hand:
+For GitHub, use an account dedicated to the agents with access only to their repositories. Follow the [GitHub access guide](docs/agent-tools.md#github-access) to configure its token, HTTPS authentication, and commit identity.
 
-```bash
-curl -fsSL https://claude.ai/install.sh | bash
-curl -fsSL https://chatgpt.com/codex/install.sh | sh
-# OpenCode's installer updates ~/.bashrc; link it into ~/.local/bin for all shells
-curl -fsSL https://opencode.ai/v2/install | bash
-mkdir -p ~/.local/bin && ln -sfn ~/.opencode/bin/opencode ~/.local/bin/opencode
-```
-
-Log in once:
-
-- Claude Code: run `claude`. When no browser opens, copy the login URL it shows, sign in on your laptop and paste the code back. The first time you start `claude` in a folder, it asks whether you trust it; until you do, it runs no hooks there, Beads' included.
-- Codex: run `codex login --device-auth` and follow the device code flow. Then start `codex`: it shows **Hooks need review** for the hooks `install-agent-tools` added to `~/.codex/hooks.json` (Beads'). Choose **Review hooks** to look at them, or **Trust all and continue**. Codex runs no hook you haven't trusted, so without this Beads doesn't work in Codex. A hook that changes later, for example with a new bd release, asks again.
-- OpenCode: run `opencode`, then `/connect` to pick a model provider and paste its API key. OpenCode includes free models to start with, so a key is only needed to connect a provider of your choice. Logging in stays manual: the script installs OpenCode, but connecting it to a provider is up to you.
-- GitHub CLI: log it in as a GitHub account of the agents' own, not yours. [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) allow one free machine account next to your personal one. Add it as a collaborator with write access to only the repositories the agents work on (**Settings > Collaborators** in each; in an organization it becomes an outside collaborator), and accept each invitation while signed in as it. It reaches nothing else, and removing it from a repository ends the agents' access there. Its pushes, pull requests and comments carry its name, so GitHub notifies you of them and it can request your review.
-
-  Signed in as that account, create a [personal access token (classic)](https://github.com/settings/tokens/new) with an expiry date and the scopes `repo` and `read:org`, the minimum `gh` accepts; add `workflow` only if agents change files in `.github/workflows`. A fine-grained token won't do: those can't reach repositories where their account is a collaborator. A classic token reaches every repository its account can, which for this account means only the ones you added it to. An organization can block classic tokens (**Settings > Personal access tokens** of the organization); allow them there if its repositories are out of reach. Then, as `agent`:
-
-  ```bash
-  gh auth login --with-token     # paste the token, press Enter, then Ctrl-D
-  gh auth setup-git              # git push and pull over HTTPS use gh's login
-  git config --global url."https://github.com/".insteadOf git@github.com:   # SSH URLs use HTTPS too
-  git config --global user.name "<the account's name>"
-  git config --global user.email "<its no-reply address from github.com/settings/emails, signed in as it>"
-  gh auth status
-  ```
-
-  Clone with `gh repo clone <owner>/<repo>`, which uses HTTPS. `agent` has no SSH keys, so `git clone git@github.com:...`, the SSH URL GitHub's Clone button offers, would fail with `Permission denied (publickey)`; the `insteadOf` line switches such URLs to HTTPS, submodules' included. gh keeps the token in plain text in `~/.config/gh/hosts.yml`, where every agent can read it, which is why its account should reach only the repositories you picked. Before it expires, create a new one and run `gh auth login --with-token` again. If `gh` is already logged in as you, run `gh auth logout` before logging in as the new account, then delete your old token on GitHub. `~/AGENTS.md` lets agents read, commit and push, and tells them to ask before anything else that writes to GitHub, such as pull requests, issues and comments.
-
-  Without a second account, a [fine-grained token](https://github.com/settings/personal-access-tokens/new) of your own, with **Repository access: Only select repositories** and **Contents: Read and write**, is enough for committing and pushing. Whatever agents do on GitHub is then done as you, though: GitHub doesn't notify you of your own pull requests or let you review them.
-
-Their tokens stay in `agent`'s home. Run agents directly in herdr terminals, not inside tmux, so herdr can see their status.
+Run agents directly in herdr terminals so herdr can see their status; avoid wrapping them in tmux.
 
 ### Credentials
 
-Every agent can read everything in `agent`'s home, so give the account only what you would hand to an agent:
+Every agent can read all code, tokens, and logins in `agent`'s home. Use narrow, expiring credentials and keep a list of what you provide, including the Context7 key. Keep `app`'s SSH keys, personal keys, and cloud administrator credentials out of this account.
 
-- Use narrow, short-lived credentials: for example an expiring token of a GitHub account that is a collaborator only on the repositories the agents work on, or a deploy key per repository.
-- Never copy `app`'s SSH keys, your personal keys, or cloud administrator credentials into `agent`'s home.
-- Keep a list of what you gave it, the context7 API key included. To revoke: delete the tokens where they were issued (GitHub settings, cloud console, the context7 dashboard), remove the agents' GitHub account from your repositories, log the agents out (`/logout` in Claude Code, `codex logout`, `opencode auth logout`), and remove the server from the tailnet in the Tailscale admin console if needed.
+To revoke access, delete tokens at their issuer, remove the agents' GitHub account from repositories, and log out of the tools (`/logout` in Claude Code, `codex logout`, `opencode auth logout`). Remove the server from the Tailscale admin console if needed.
 
 ## Previews of web apps
 
-Agents run dev servers on ports 3000-3999, listening on all interfaces (for example `--host 0.0.0.0 --port 3000`). Open them from your laptop or phone at `http://<server-name>:3000`.
+Run dev servers on **ports 3000–3999**, listening on all interfaces, for example `--host 0.0.0.0 --port 3000`. Open `http://<server-name>:3000` from your laptop or phone.
 
-- Common defaults fall outside the range, such as Vite's 5173 and 8080. `agent`'s `~/AGENTS.md` tells the agents to pick a port from 3000-3999; if you widen the range in the tailnet policy, change it there too.
-- Rootless containers publish the same way: `ports: ["3001:80"]` in Compose makes the container reachable at `http://<server-name>:3001`. Their ports are host sockets, so UFW keeps them off the public internet.
-- For HTTPS, which some browser features require, `app` can serve a port on the tailnet: `sudo tailscale serve --bg 3000` makes it available at `https://<server-name>.<your-tailnet>.ts.net`; `sudo tailscale serve reset` stops it. This needs HTTPS certificates enabled in the tailnet, and the first certificate publishes the server's name in Certificate Transparency logs. Your devices reach it through the policy's `tcp:443` grant; without that grant the URL times out. The grant gives agents nothing more: `agent` and rootless containers can't listen on ports below 1024, so only `tailscale serve` uses 443. Agents can't run `tailscale serve`: control over Tailscale could also make services public.
+Defaults such as Vite's 5173 and port 8080 fall outside the allowed range. If you widen it, update both the tailnet policy and `agent`'s `~/AGENTS.md`. Rootless containers use the same range: `ports: ["3001:80"]` in Compose exposes `http://<server-name>:3001`; UFW blocks public access to those host sockets.
 
-## What the sandbox protects, and what it doesn't
+For features that require HTTPS, run this as **`app`**:
 
-Protected:
+```bash
+sudo tailscale serve --bg 3000
+```
 
-- The server: `agent` can't become root, use the rootful Docker daemon, or change system files, the firewall or Tailscale.
-- `app`: its keys, files and sudo stay out of `agent`'s reach.
-- The server's resources: memory, CPU and processes are capped for everything `agent` runs, rootless containers included.
-- Exposure: nothing `agent` runs is reachable from the internet, and the server can't connect to your other tailnet devices.
+Open `https://<server-name>.<your-tailnet>.ts.net`. This requires tailnet HTTPS certificates and the policy's `tcp:443` grant. Issuing a certificate publishes the server's name in Certificate Transparency logs. Stop serving with `sudo tailscale serve reset`.
 
-Not protected:
+`agent` and its rootless containers cannot bind ports below 1024 or manage Tailscale. HTTPS serving remains an administrator action because Tailscale controls can also expose services publicly.
 
-- Everything in `agent`'s home: every agent can read and change all of the code, tokens and agent logins there.
-- Codex's own sandbox, for the commands its rules allow: Docker can mount any folder `agent` can read, so those commands have all of `agent`'s access.
-- Outbound traffic: agents have full internet access, so they can send anything they can read anywhere, and can push or deploy with any token you give them.
-- Your judgement: an agent that follows malicious instructions in a web page, issue or dependency acts with all of `agent`'s access.
-- Your devices: anyone who can use your signed-in laptop or phone can reach `agent`.
-- Kernel bugs: rootless containers rely on user namespaces, which add kernel attack surface.
+## Security model and limits
+
+`agent` has no sudo, access to the rootful Docker socket, or permission to change system files, the firewall, or Tailscale. Its private home is separate from `app`'s. Memory, CPU, and process limits cover all its workloads, including rootless containers.
+
+With the supplied tailnet policy, your devices can reach admin SSH, Tailscale SSH, previews, and HTTPS on the server; the server cannot initiate connections to your other tailnet devices. UFW blocks public application ports. Public admin SSH can be [closed after setup](#after-herdr-works-close-public-ssh).
+
+These controls have limits:
+
+- **Agents share access.** Every agent can read or change the others' code and credentials. Agents have full outbound internet access and can send data, push code, or deploy using tokens you provide.
+- **Instructions can be malicious.** Content from pages, issues, or dependencies can influence agents, which act with all of `agent`'s permissions.
+- **Codex approvals expand its access.** Allowed Docker commands can mount any folder readable by `agent`; see [command approvals](docs/agent-tools.md#codex-command-approvals).
+- **Host and device security still matter.** Rootless containers share the kernel, and user namespaces add attack surface. Anyone using your signed-in laptop or phone can reach `agent`.
+
+`app` has full administrator access through passwordless sudo. Protect its SSH keys and keep agents and untrusted workloads in `agent`.
 
 ## After herdr works: close public SSH
 
-Public SSH stays open as a fallback until you know access over the tailnet works. Closing it leaves nothing on the server's public address for scanners or for a flaw in `sshd` to reach; in return, when Tailscale fails, your provider's console is the only way in. So close it only after the console login from step 6 of Usage works. Once `ssh -p 20202 app@<server-name>` works from your laptop, keep that session open and, as `app`:
+First test [console recovery](#6-set-a-password-for-your-providers-console) and `ssh -p 20202 app@<server-name>`. Once public SSH is closed, a Tailscale outage requires the provider's console.
+
+Keep your tailnet SSH session open and run as `app`:
 
 ```bash
 sudo ufw allow in on tailscale0 to any port 20202 proto tcp comment 'SSH over the tailnet'
 sudo ufw delete allow 20202/tcp
 ```
 
-Tailscale's own firewall rules already accept tailnet traffic before UFW sees it; the first rule documents the intent and keeps working if that changes. From another terminal, check `ssh -p 20202 app@<server-name>` again before closing the session. You can then also close the SSH port in your provider's firewall. From the internet only Tailscale's UDP port remains reachable, which Tailscale opens itself and which answers only to tailnet peers.
+Use your chosen SSH port in both commands. Tailscale's rules already accept tailnet traffic before UFW; the explicit rule records the intent. Check the tailnet login again from another terminal before closing your session. You can then close the SSH port in the provider's firewall too. Tailscale's UDP port remains available to tailnet peers.
 
-To undo it, log in as root on the provider's console and run `ufw allow 20202/tcp`.
+To reopen public SSH, log in as root on the provider's console and run `ufw allow 20202/tcp` (or your chosen port).
 
-## Recovery
+## Updates and recovery
 
-- **`install-agent-tools` fails with curl error 23 when writing to `/tmp`:** if downloads into your home directory work, use a temporary directory there, as `agent`:
+As `app`, update system packages with `sudo apt update && sudo apt upgrade`. Ubuntu security updates follow the existing unattended-upgrades policy; third-party repositories require these manual updates. Keep Chrome current because agents open untrusted pages.
 
-  ```bash
-  mkdir -p "$HOME/.cache/install-agent-tools"
-  TMPDIR="$HOME/.cache/install-agent-tools" install-agent-tools --only mise --update
-  ```
+As `agent`, run `install-agent-tools --update` for its tools; agents also update themselves, and herdr-core has `hc update`. Setup runs once and does not manage subsequent server changes.
 
-  Change `--only mise` to the tools you need. Newer copies of the script use the user's cache by default; update `/usr/local/bin/install-agent-tools` as described under Changing things later.
-- **Lost access over the tailnet:** log in as `app` over public SSH if it is still open, or as root on your provider's console (step 6 of Usage), then check `tailscale status`. If the server's node key was revoked, rejoin with a new tagged key: `sudo tailscale up --auth-key=file:/path/to/key --ssh`.
-- **A misbehaving agent:** as `app`, stop everything `agent` runs, herdr and rootless containers included, and keep it from starting at boot:
-
-  ```bash
-  sudo loginctl disable-linger agent
-  sudo loginctl terminate-user agent
-  ```
-
-  Then revoke the tokens it held (see Credentials). `sudo loginctl enable-linger agent` lets it run again.
-- **agent-browser fails with `No usable sandbox!`:** it is using a Chrome other than the system one, usually one an agent downloaded with `agent-browser install`. Point it at the system Chrome, for example in `agent`'s `~/.bashrc`: `export AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable`. If Chrome is missing, install it as shown under Changing things later.
-- **Different resource limits:** edit `/etc/systemd/system/user-$(id -u agent).slice.d/50-agent-limits.conf`, then `sudo systemctl daemon-reload`.
-- **The rootful Docker daemon:** `sudo systemctl enable --now containerd.service docker.socket docker.service`. `app` is in the docker group, so that daemon gives `app` root, as upstream; `agent` stays outside it.
-- **A failed run:** the script runs once; start again on a fresh server.
-
-## Things to know
-
-### Fresh servers only, one run
-
-The script refuses to run when the `app` or `agent` user already exists or when `harden.sh` has already run. If a run fails halfway, for example because the auth key was already used, start again on a fresh server.
-
-### `app` is a full administrator
-
-Passwordless sudo gives `app` full control of the host. Protect its SSH keys accordingly, and don't run agents or untrusted workloads as `app`.
-
-### Cloud firewalls
-
-Many providers filter traffic before it reaches the server. Allow the SSH port there too, or you won't be able to connect over the internet.
-
-### Updates after the first run
-
-The package upgrade runs once. Ubuntu's unattended-upgrades keeps installing Ubuntu security updates by default, and the script leaves that policy unchanged. Packages from Docker's, Tailscale's, Google's and GitHub's repositories aren't part of the default policy; update them as `app` with `sudo apt update && sudo apt upgrade`. Keep Chrome current: agents open pages you don't control with it. The agents and `hc` live in `agent`'s home and update themselves or with their own update commands (`hc update`); `install-agent-tools --update` updates everything it installed.
-
-### Changing things later
-
-The script doesn't manage the server after its run. Files it writes, besides those from `harden.sh`:
-
-- `/etc/systemd/system/user-<uid>.slice.d/50-agent-limits.conf`: `agent`'s resource limits.
-- `/etc/systemd/system/user@<uid>.service.d/50-agent-delegate.conf`: cgroup controllers for rootless Docker.
-- `/etc/apt/sources.list.d/tailscale.list` and `/usr/share/keyrings/tailscale-archive-keyring.gpg`: Tailscale's package repository.
-- `/etc/apt/sources.list.d/google-chrome.sources` and `/usr/share/keyrings/google-chrome.gpg`: Google's Chrome repository. The script writes the first to install Chrome, and Chrome's package replaces it with its own and adds the key.
-- `/etc/apt/sources.list.d/github-cli.list` and `/etc/apt/keyrings/githubcli-archive-keyring.gpg`: the GitHub CLI's package repository, at the paths GitHub's install guide uses.
-- `/etc/hostname` and the `127.0.1.1` line in `/etc/hosts`: the server's name.
-- `/etc/cloud/cloud.cfg.d/99-agent-vps-hostname.cfg`: keeps cloud-init from restoring the provider's name.
-- `/usr/local/bin/install-agent-tools`: a copy of `install-agent-tools.sh`. Replace it with a newer revision's copy as `app`: `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`.
-- `/home/agent/AGENTS.md`, `/home/agent/.codex/AGENTS.md` and `/home/agent/.config/opencode/AGENTS.md` (links to it) and `/home/agent/.claude/CLAUDE.md`: the agents' notes, from `agent-home/`. They belong to `agent`; add your own notes to `~/AGENTS.md`.
-
-On a server set up before `agent-home/` existed, add the notes as `app` from a download of the repository (step 2 of Usage):
+For emergency access, use public SSH as `app` while it remains open, or the provider's console as root. To stop all agent workloads and prevent automatic startup, run as `app`:
 
 ```bash
-sudo -u agent tee /home/agent/AGENTS.md >/dev/null <agent-home/AGENTS.md
-sudo -u agent mkdir -p /home/agent/.codex /home/agent/.config/opencode /home/agent/.claude
-sudo -u agent ln -s ../AGENTS.md /home/agent/.codex/AGENTS.md
-sudo -u agent ln -s ../../AGENTS.md /home/agent/.config/opencode/AGENTS.md
-echo '@~/AGENTS.md' | sudo -u agent tee -a /home/agent/.claude/CLAUDE.md >/dev/null
+sudo loginctl disable-linger agent
+sudo loginctl terminate-user agent
 ```
 
-If `/home/agent/.codex/AGENTS.md` or `/home/agent/.config/opencode/AGENTS.md` already exists, the link fails: move its lines to the end of `/home/agent/AGENTS.md`, delete it and run the `ln` line again.
-
-On a server set up before the script installed Chrome, install it as `app`. Its package adds Google's repository, so `apt upgrade` keeps it current:
-
-```bash
-curl -fsSLo /tmp/google-chrome.deb "https://dl.google.com/linux/direct/google-chrome-stable_current_$(dpkg --print-architecture).deb"
-sudo apt install /tmp/google-chrome.deb && rm /tmp/google-chrome.deb
-```
-
-On a server set up before the script installed the GitHub CLI, install it as `app` the way the script does. If the `sha256sum` check fails, GitHub has replaced its key: compare it with the hash in [GitHub's install guide](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) before going on.
-
-```bash
-curl -fsSLo /tmp/githubcli.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-  && echo "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b  /tmp/githubcli.gpg" | sha256sum -c \
-  && sudo install -D -m 0644 /tmp/githubcli.gpg /etc/apt/keyrings/githubcli-archive-keyring.gpg \
-  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-    | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null \
-  && sudo apt update && sudo apt install gh
-rm -f /tmp/githubcli.gpg
-```
-
-To rename the server later, as `app`: `sudo hostnamectl set-hostname <name>`, update the `127.0.1.1` line in `/etc/hosts` and the names in the cloud-init file, then `sudo tailscale set --hostname=<name>`, and update the machine in herdr.
-
-To change the SSH port, edit `/etc/ssh/sshd_config.d/00-secure-ubuntu-server.conf`, the UFW rules, `/etc/fail2ban/jail.d/secure-ubuntu-server.local` and the port in the tailnet policy. Copies of files the scripts replaced are kept under `/var/backups/secure-ubuntu-server/`.
-
-### Memory overcommit
-
-`harden.sh` sets `vm.overcommit_memory = 1` in `/etc/sysctl.d/90-secure-ubuntu-server.conf`. It's workload tuning for services like Redis, not a security setting.
+Revoke its tokens if needed. `sudo loginctl enable-linger agent` allows startup again. See [operations and recovery](docs/operations.md) for troubleshooting, configuration files, and older-server instructions.
 
 ## Development
 
@@ -377,10 +268,10 @@ bash tests/run-tests.sh        # harden.sh, unchanged from upstream
 bash tests/run-agent-tests.sh  # setup-agent-server.sh and install-agent-tools.sh
 ```
 
-Both run shellcheck (if installed), syntax checks and regression tests as a regular user, without network access. Validate changes in a disposable Ubuntu 26.04 VM before a release.
+Both run shellcheck (if installed), syntax checks, and regression tests as a regular user without network access. Validate changes on a disposable Ubuntu 26.04 VM before a release; see [RELEASE.md](RELEASE.md).
 
-`harden.sh` and `tests/run-tests.sh` are never edited in this fork, so upstream fixes merge cleanly: use GitHub's Sync fork, or `git fetch upstream && git merge upstream/main`. `setup-agent-server.sh` loads `harden.sh`'s helper functions, and its tests fail if an upstream change renames one or clashes with a function name. `CHANGELOG.md` is upstream's history of `harden.sh`; the fork's own changes are in [`CHANGELOG-agent.md`](CHANGELOG-agent.md).
+`harden.sh` and `tests/run-tests.sh` stay unchanged from upstream so fixes merge cleanly. The agent setup lives in `setup-agent-server.sh`, which loads upstream's helper functions; its tests detect renamed or conflicting functions. Fork changes are recorded in [CHANGELOG-agent.md](CHANGELOG-agent.md); [CHANGELOG.md](CHANGELOG.md) remains upstream's history.
 
 ## Credits
 
-_This repository is a fork of [kkomelin/secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server), which was forked from [shiroyasha/secure-server](https://github.com/shiroyasha/secure-server) and is now maintained separately._
+A fork of [kkomelin/secure-ubuntu-server](https://github.com/kkomelin/secure-ubuntu-server), itself forked from [shiroyasha/secure-server](https://github.com/shiroyasha/secure-server). This fork is maintained separately.
