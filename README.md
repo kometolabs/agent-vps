@@ -1,4 +1,4 @@
-# Agent VPS Setup
+# Agent VPS
 
 > Turn a fresh Ubuntu VPS into a hardened home for Claude Code, Codex, and OpenCode, managed with [herdr](https://herdr.dev) over [Tailscale](https://tailscale.com).
 

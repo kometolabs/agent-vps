@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- README title is shortened to "Agent VPS".
 - README opens with a description of the hardened Ubuntu VPS for Claude Code, Codex, and OpenCode, managed with herdr over Tailscale.
 - README focuses on first-time setup with a shorter overview, a tool table, consolidated security limits, and links to the detailed references.
 
