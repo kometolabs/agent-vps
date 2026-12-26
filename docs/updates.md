@@ -61,10 +61,11 @@ Run steps 1 to 4 as `app`.
 4. Refresh the agent notes links:
 
    ```bash
-   sudo -u agent mkdir -p /home/agent/.codex /home/agent/.config/opencode /home/agent/.claude
+   sudo -u agent mkdir -p /home/agent/.codex /home/agent/.config/opencode /home/agent/.claude /home/agent/.pi/agent
    sudo -u agent ln -sfn ../AGENTS.md /home/agent/.codex/AGENTS.md
    sudo -u agent ln -sfn ../../AGENTS.md /home/agent/.config/opencode/AGENTS.md
-   printf '%s\n' 'Notes on this server for every agent, shared with Codex and OpenCode through ~/.codex/AGENTS.md and ~/.config/opencode/AGENTS.md:' '@~/AGENTS.md' | sudo -u agent tee /home/agent/.claude/CLAUDE.md >/dev/null
+   sudo -u agent ln -sfn ../../AGENTS.md /home/agent/.pi/agent/AGENTS.md
+   printf '%s\n' 'Notes on this server for every agent, shared with Codex, OpenCode and Pi through their global instruction files:' '@~/AGENTS.md' | sudo -u agent tee /home/agent/.claude/CLAUDE.md >/dev/null
    ```
 
 5. As `agent`, in a herdr terminal or `ssh agent@<server-name>`, install and update tools:
@@ -75,7 +76,7 @@ Run steps 1 to 4 as `app`.
    install-agent-tools --list
    ```
 
-   Log in to any new tools. For OpenCode, run `opencode`, then `/connect`. For Codex, run `codex login --device-auth`, start `codex`, and trust changed Beads hooks when prompted. For `gh`, follow [GitHub access](agent-tools.md#github-access).
+   Log in to any new tools. For OpenCode, run `opencode`, then `/connect`. For Pi, run `pi`, then `/login`. For Codex, run `codex login --device-auth`, start `codex`, and trust changed Beads hooks when prompted. For `gh`, follow [GitHub access](agent-tools.md#github-access).
 
 6. As `app`, clean up:
 
@@ -87,4 +88,4 @@ Verification is `install-agent-tools --list` showing no `FAILED` entries. Reboot
 
 ## Older servers and recovery
 
-For servers set up before `agent-home/`, Chrome, `gh`, or OpenCode, follow [operations](operations.md#changing-things-later). For lost access or a misbehaving agent, use [recovery](operations.md#recovery). If an update breaks something, fix forward or reinstall the previous known-good revision.
+For servers set up before `agent-home/`, Chrome, `gh`, OpenCode, or Pi, follow [operations](operations.md#changing-things-later). For lost access or a misbehaving agent, use [recovery](operations.md#recovery). If an update breaks something, fix forward or reinstall the previous known-good revision.

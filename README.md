@@ -1,6 +1,6 @@
 # Agent VPS
 
-> Turn a fresh Ubuntu VPS into a hardened home for Claude Code, Codex, and OpenCode, managed with [herdr](https://herdr.dev) over [Tailscale](https://tailscale.com).
+> Turn a fresh Ubuntu VPS into a hardened home for Claude Code, Codex, OpenCode, and Pi, managed with [herdr](https://herdr.dev) over [Tailscale](https://tailscale.com).
 
 **Requires a fresh Ubuntu 26.04 LTS server. Run once, before installing other software.** Other Ubuntu releases, including 24.04, are refused.
 
@@ -164,7 +164,7 @@ In a herdr terminal on the server:
 
 ```bash
 install-agent-tools                             # install all tools below
-install-agent-tools --only claude,codex,opencode  # select tools
+install-agent-tools --only claude,codex,opencode,pi  # select tools
 install-agent-tools --list                       # show installed tools
 install-agent-tools --update                     # rerun installers to update
 ```
@@ -173,12 +173,12 @@ Tools come from vendor installers or packages and live in `agent`'s home. Existi
 
 | Tool | Purpose |
 | --- | --- |
-| Claude Code, Codex, OpenCode | Coding agents |
+| Claude Code, Codex, OpenCode, [Pi](https://pi.dev) | Coding agents |
 | [Beads](https://github.com/gastownhall/beads) | Issue tracking, with agent skills and Claude Code/Codex hooks |
 | herdr-core (`hc`) | Connect the server to herdr's apps |
 | [mise](https://mise.jdx.dev) | Per-project runtimes; Node LTS and [uv](https://docs.astral.sh/uv/) are installed as defaults |
 | [agent-browser](https://agent-browser.dev) | Browser automation using the system Chrome |
-| [Context7](https://context7.com) | Current library docs via MCP, registered with all three agents |
+| [Context7](https://context7.com) | Current library docs via MCP, registered with all four agents |
 
 Context7 works without an account at shared, low rate limits. For higher limits, create a [free API key](https://context7.com/dashboard?tab=settings) and paste it when prompted; Enter skips it. Add or change it later with `install-agent-tools --only context7 --update`.
 
@@ -189,6 +189,7 @@ See the [tool reference](docs/agent-tools.md) for integration details, Beads CPU
 - **Claude Code:** run `claude`. If no browser opens, follow its login URL on your laptop and paste the code back. Trust the project folder when prompted so its Beads hooks can run.
 - **Codex:** run `codex login --device-auth`, then `codex`. At **Hooks need review**, review and trust the installed Beads hooks. Hooks that change require approval again.
 - **OpenCode:** run `opencode`, then `/connect` to select a provider and supply its API key. Free models are available without connecting your own provider.
+- **Pi:** run `pi`, then `/login` to select a provider and sign in or supply its API key. Use `/model` to choose a model.
 
 For GitHub, use an account dedicated to the agents with access only to their repositories. Follow the [GitHub access guide](docs/agent-tools.md#github-access) to configure its token, HTTPS authentication, and commit identity.
 
@@ -198,7 +199,7 @@ Run agents directly in herdr terminals so herdr can see their status; avoid wrap
 
 Every agent can read all code, tokens, and logins in `agent`'s home. Use narrow, expiring credentials and keep a list of what you provide, including the Context7 key. Keep `app`'s SSH keys, personal keys, and cloud administrator credentials out of this account.
 
-To revoke access, delete tokens at their issuer, remove the agents' GitHub account from repositories, and log out of the tools (`/logout` in Claude Code, `codex logout`, `opencode auth logout`). Remove the server from the Tailscale admin console if needed.
+To revoke access, delete tokens at their issuer, remove the agents' GitHub account from repositories, and log out of the tools (`/logout` in Claude Code and Pi, `codex logout`, `opencode auth logout`). Remove the server from the Tailscale admin console if needed.
 
 ## Previews of web apps
 
