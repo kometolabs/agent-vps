@@ -68,7 +68,7 @@ Files the setup writes, besides those from `harden.sh`:
 - `/etc/hostname` and the `127.0.1.1` line in `/etc/hosts`: the server's name.
 - `/etc/cloud/cloud.cfg.d/99-agent-vps-hostname.cfg`: keeps cloud-init from restoring the provider's name.
 - `/usr/local/bin/install-agent-tools`: a copy of `install-agent-tools.sh`. Replace it with a newer revision's copy as `app`: `sudo install -m 0755 install-agent-tools.sh /usr/local/bin/install-agent-tools`.
-- `/home/agent/AGENTS.md`, `/home/agent/.codex/AGENTS.md` and `/home/agent/.config/opencode/AGENTS.md` (links to it) and `/home/agent/.claude/CLAUDE.md`: the agents' notes, from `agent-home/`. They belong to `agent`; add your own notes to `~/AGENTS.md`.
+- `/home/agent/AGENTS.md`, `/home/agent/.codex/AGENTS.md`, `/home/agent/.config/opencode/AGENTS.md` and `/home/agent/.pi/agent/AGENTS.md` (links to it) and `/home/agent/.claude/CLAUDE.md`: the agents' notes, from `agent-home/`. They belong to `agent`; add your own notes to `~/AGENTS.md`.
 
 ### Add agent instructions to older servers
 
@@ -76,13 +76,14 @@ On a server set up before `agent-home/` existed, add the notes as `app` from a d
 
 ```bash
 sudo -u agent tee /home/agent/AGENTS.md >/dev/null <agent-home/AGENTS.md
-sudo -u agent mkdir -p /home/agent/.codex /home/agent/.config/opencode /home/agent/.claude
+sudo -u agent mkdir -p /home/agent/.codex /home/agent/.config/opencode /home/agent/.claude /home/agent/.pi/agent
 sudo -u agent ln -s ../AGENTS.md /home/agent/.codex/AGENTS.md
 sudo -u agent ln -s ../../AGENTS.md /home/agent/.config/opencode/AGENTS.md
+sudo -u agent ln -s ../../AGENTS.md /home/agent/.pi/agent/AGENTS.md
 echo '@~/AGENTS.md' | sudo -u agent tee -a /home/agent/.claude/CLAUDE.md >/dev/null
 ```
 
-If `/home/agent/.codex/AGENTS.md` or `/home/agent/.config/opencode/AGENTS.md` already exists, the link fails: move its lines to the end of `/home/agent/AGENTS.md`, delete it and run the `ln` line again.
+If `/home/agent/.codex/AGENTS.md`, `/home/agent/.config/opencode/AGENTS.md` or `/home/agent/.pi/agent/AGENTS.md` already exists, the link fails: move its lines to the end of `/home/agent/AGENTS.md`, delete it and run the `ln` line again.
 
 ### Install Chrome on older servers
 

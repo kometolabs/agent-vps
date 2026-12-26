@@ -6,9 +6,9 @@
 # limits and rootless Docker, installs Google Chrome for agent-browser and the
 # GitHub CLI, closes the public HTTP/HTTPS openings, and joins the server to a
 # tailnet with Tailscale SSH. It also copies install-agent-tools.sh to /usr/local/bin, for
-# the agent to install Claude Code, Codex, OpenCode and its other tools later,
-# and the files in agent-home/ to the agent's home, with ~/AGENTS.md wired into
-# Claude Code, Codex and OpenCode.
+# the agent to install Claude Code, Codex, OpenCode, Pi and its other tools
+# later, and the files in agent-home/ to the agent's home, with ~/AGENTS.md
+# wired into Claude Code, Codex, OpenCode and Pi.
 #
 # Usage: ./setup-agent-server.sh
 #    or: GITHUB_USERNAME=your_username SSH_PORT=20202 TS_AUTHKEY=tskey-auth-... ./setup-agent-server.sh
@@ -685,7 +685,7 @@ verify_agent_boundaries() {
 # ---------------------------------------------------------
 
 # Copies install-agent-tools.sh to /usr/local/bin, so the agent can install and
-# update Claude Code, Codex, OpenCode and its other tools from any terminal
+# update Claude Code, Codex, OpenCode, Pi and its other tools from any terminal
 # without downloading this repository again. Running it is optional and left to
 # you.
 install_agent_tools_script() {
@@ -730,22 +730,23 @@ install_agent_home() {
 
 render_claude_import() {
     printf '%s\n' \
-        "Notes on this server for every agent, shared with Codex and OpenCode through ~/.codex/${AGENT_NOTES} and ~/.config/opencode/${AGENT_NOTES}:" \
+        "Notes on this server for every agent, shared with Codex, OpenCode and Pi through their global instruction files:" \
         "@~/${AGENT_NOTES}"
 }
 
-# Makes Claude Code, Codex and OpenCode read ~/AGENTS.md in every project.
+# Makes Claude Code, Codex, OpenCode and Pi read ~/AGENTS.md in every project.
 # Codex reads global instructions only from ~/.codex/AGENTS.md and never looks
 # above a project's git root. OpenCode reads global instructions from
-# ~/.config/opencode/AGENTS.md. Claude Code reads an AGENTS.md above the
-# project only when the project has no CLAUDE.md, but always loads
-# ~/.claude/CLAUDE.md and its imports.
+# ~/.config/opencode/AGENTS.md, and Pi from ~/.pi/agent/AGENTS.md. Claude Code
+# reads an AGENTS.md above the project only when the project has no CLAUDE.md,
+# but always loads ~/.claude/CLAUDE.md and its imports.
 link_agent_notes() {
     as_agent test -f "$AGENT_NOTES" || return 0
-    log "Pointing Claude Code, Codex and OpenCode at ~/${AGENT_NOTES}"
-    as_agent mkdir -p .codex .claude .config/opencode
+    log "Pointing Claude Code, Codex, OpenCode and Pi at ~/${AGENT_NOTES}"
+    as_agent mkdir -p .codex .claude .config/opencode .pi/agent
     as_agent ln -s "../${AGENT_NOTES}" ".codex/${AGENT_NOTES}"
     as_agent ln -s "../../${AGENT_NOTES}" ".config/opencode/${AGENT_NOTES}"
+    as_agent ln -s "../../${AGENT_NOTES}" ".pi/agent/${AGENT_NOTES}"
     render_claude_import | as_agent tee .claude/CLAUDE.md >/dev/null
     AGENT_NOTES_INSTALLED=1
 }
@@ -771,11 +772,11 @@ print_agent_summary() {
     echo "  herdr:    add the machine as ${AGENT_USER}@${name} (Tailscale SSH, no key needed)."
     if ((AGENT_TOOLS_INSTALLED == 1)); then
         echo "  Tools:    as ${AGENT_USER}, run install-agent-tools for Claude Code, Codex, OpenCode,"
-        echo "            Beads, herdr-core, mise, agent-browser and the context7 MCP server."
+        echo "            Pi, Beads, herdr-core, mise, agent-browser and the context7 MCP server."
     fi
     if ((AGENT_NOTES_INSTALLED == 1)); then
         echo "  Notes:    ${AGENT_HOME}/${AGENT_NOTES} tells every agent what this server offers."
-        echo "            Claude Code, Codex and OpenCode read it in every project."
+        echo "            Claude Code, Codex, OpenCode and Pi read it in every project."
     fi
     echo "  Admin:    ssh -p ${SSH_PORT} ${APP_USER}@$(server_address)    (public fallback)"
     echo "            ssh -p ${SSH_PORT} ${APP_USER}@${name}    (over the tailnet)"

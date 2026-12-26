@@ -2,14 +2,14 @@
 
 #
 # Installs the coding agent tools for the agent account: Claude Code, Codex,
-# OpenCode (opencode), Beads (bd), herdr-core (hc), mise with Node LTS and uv,
-# and agent-browser, and registers the context7 MCP server with the agents.
-# Each
+# OpenCode (opencode), Pi (pi), Beads (bd), herdr-core (hc), mise with Node LTS
+# and uv, and agent-browser, and registers the context7 MCP server with the
+# agents. Each
 # comes from its vendor's official installer or package and lands in the
 # account's home, without sudo. Optional: the tools can also be installed by
 # hand, as the README shows.
 #
-# Usage: install-agent-tools [--only claude,codex,opencode,beads,herdr,mise,agent-browser,context7] [--update]
+# Usage: install-agent-tools [--only claude,codex,opencode,pi,beads,herdr,mise,agent-browser,context7] [--update]
 #    or: install-agent-tools --list
 #
 # Run it as the agent account, for example in a herdr terminal, never as root
@@ -18,8 +18,8 @@
 # their installers again. Selecting beads also hooks it into Claude Code
 # and Codex, when they are installed. Selecting codex also writes its
 # rules for the commands that can't run in its sandbox. context7 asks for an optional API
-# key, or reads CONTEXT7_API_KEY. Logging in to Claude Code, Codex and OpenCode stays
-# manual (see the README).
+# key, or reads CONTEXT7_API_KEY. Logging in to Claude Code, Codex, OpenCode and Pi
+# stays manual (see the README).
 #
 # setup-agent-server.sh copies this script to /usr/local/bin/install-agent-tools.
 # It also runs on its own: bash install-agent-tools.sh
@@ -34,10 +34,11 @@
 
 # Agents come before beads and context7, which hook into them, and mise
 # before agent-browser, which runs on its Node.
-readonly -a AGENT_TOOLS=(claude codex opencode beads herdr mise agent-browser context7)
+readonly -a AGENT_TOOLS=(claude codex opencode pi beads herdr mise agent-browser context7)
 readonly CLAUDE_INSTALLER_URL="https://claude.ai/install.sh"
 readonly CODEX_INSTALLER_URL="https://chatgpt.com/codex/install.sh"
 readonly OPENCODE_INSTALLER_URL="https://opencode.ai/v2/install"
+readonly PI_INSTALLER_URL="https://pi.dev/install.sh"
 readonly BEADS_INSTALLER_URL="https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh"
 readonly HERDR_INSTALLER_URL="https://releases.herdr.dev/core/install.sh"
 readonly MISE_INSTALLER_URL="https://mise.run"
@@ -128,6 +129,7 @@ tool_command() {
         claude) echo claude ;;
         codex) echo codex ;;
         opencode) echo opencode ;;
+        pi) echo pi ;;
         beads) echo bd ;;
         herdr) echo hc ;;
         mise) echo mise ;;
@@ -163,6 +165,10 @@ context7_registered() {
         agents=1
         opencode_context7_registered || return 1
     fi
+    if tool_installed pi; then
+        agents=1
+        pi_context7_registered || return 1
+    fi
     ((agents == 1))
 }
 
@@ -195,6 +201,24 @@ opencode_context7_registered() {
 }
 
 opencode_config_dir() { printf '%s/opencode' "${XDG_CONFIG_HOME:-${HOME}/.config}"; }
+
+pi_config_dir() { printf '%s' "${PI_CODING_AGENT_DIR:-${HOME}/.pi/agent}"; }
+
+# Pi's MCP CLI owns mcp.json. Reading the file directly keeps status checks
+# offline: `pi mcp list` connects to every configured server.
+pi_context7_registered() {
+    local config
+    config="$(pi_config_dir)/mcp.json"
+    if ! command -v jq >/dev/null 2>&1; then
+        tools_warn "Checking Pi's context7 registration needs jq, which is not installed."
+        return 2
+    fi
+    if [[ ! -e $config ]]; then return 1; fi
+    jq -e '.mcpServers.context7.url == "https://mcp.context7.com/mcp"' "$config" >/dev/null 2>&1
+    local status=$?
+    if ((status == 1)); then return 1; fi
+    if ((status != 0)); then return 2; fi
+}
 
 # Prints the tools named in $1, a comma-separated list, one per line and in
 # AGENT_TOOLS order, so beads comes after the agents it hooks into. Fails on an
@@ -349,6 +373,17 @@ install_opencode() {
     ln -sfn -- "${HOME}/.opencode/bin/opencode" "${HOME}/.local/bin/opencode" || return 1
     hash -r
     command -v opencode >/dev/null 2>&1
+}
+
+# Pi's managed installer pins its dependencies and puts pi in ~/.pi/agent/bin.
+# Link it into ~/.local/bin so non-interactive shells find it too.
+install_pi() {
+    run_installer pi "$PI_INSTALLER_URL" sh || return 1
+    [[ -x "${HOME}/.pi/agent/bin/pi" ]] || return 1
+    mkdir -p "${HOME}/.local/bin" || return 1
+    ln -sfn -- "${HOME}/.pi/agent/bin/pi" "${HOME}/.local/bin/pi" || return 1
+    hash -r
+    command -v pi >/dev/null 2>&1
 }
 
 # Beads (bd) is an issue tracker for agents. Its installer checks the
@@ -506,6 +541,32 @@ register_context7_opencode() {
     (cd "$HOME" && opencode mcp add context7 --global --url "$CONTEXT7_URL" "${header[@]}")
 }
 
+# Pi's CLI preserves the rest of mcp.json and adding a server does not connect.
+# Keep an existing registration when no new key was supplied, as for the others.
+register_context7_pi() {
+    local key=$1 status
+    local -a header=()
+    if [[ -z $key ]]; then
+        if pi_context7_registered; then
+            tools_log "context7 is already registered with Pi"
+            return 0
+        else
+            status=$?
+            if ((status != 1)); then
+                tools_warn "Could not read Pi's mcp.json; its registration was left alone."
+                return 1
+            fi
+        fi
+    fi
+    if [[ -n $key ]]; then
+        header=(--header "Authorization=Bearer $key")
+    else
+        CONTEXT7_KEYLESS=1
+    fi
+    tools_log "Registering context7 with Pi"
+    (cd "$HOME" && pi mcp add context7 --url "$CONTEXT7_URL" "${header[@]}")
+}
+
 # Registers the hosted context7 MCP server, for current library docs, with the
 # installed agents. Its anonymous rate limits are low; a free API key from
 # context7.com/dashboard raises them. The key comes from CONTEXT7_API_KEY or
@@ -513,8 +574,8 @@ register_context7_opencode() {
 # agents' config files, like their logins.
 install_context7() {
     local key=${CONTEXT7_API_KEY:-} status=0
-    if ! tool_installed claude && ! tool_installed codex && ! tool_installed opencode; then
-        tools_warn "context7 is registered with Claude Code, Codex or OpenCode; install one of them first."
+    if ! tool_installed claude && ! tool_installed codex && ! tool_installed opencode && ! tool_installed pi; then
+        tools_warn "context7 is registered with Claude Code, Codex, OpenCode or Pi; install one of them first."
         return 1
     fi
     if [[ -z $key && -t 0 ]]; then
@@ -533,6 +594,9 @@ install_context7() {
     fi
     if tool_installed opencode; then
         register_context7_opencode "$key" || status=1
+    fi
+    if tool_installed pi; then
+        register_context7_pi "$key" || status=1
     fi
     return "$status"
 }
@@ -771,18 +835,19 @@ hook_beads_into() {
 }
 
 # Hooks Beads into Claude Code and Codex when installed, the same way for
-# each, so they work alike, and installs bd's Beads skill for OpenCode too.
+# each, so they work alike, and installs bd's Beads skill for OpenCode and Pi.
 # Claude Code and Codex get bd's hooks, which load Beads' workflow (`bd prime`)
 # at session start and after compaction in projects that use Beads, and their
-# own names in bd (BEADS_ACTOR: claude or codex). OpenCode has no bd hooks, so
-# it gets the Beads skill in its global skills folder. Their instruction files
-# are left alone; ~/AGENTS.md, which all three read, says that Beads is there.
+# own names in bd (BEADS_ACTOR: claude or codex). OpenCode and Pi have no bd
+# hooks, so they get the Beads skill in their global skills folders. Their
+# instruction files are left alone; ~/AGENTS.md, which all four read, says that
+# Beads is there.
 # bd's usage metrics are turned off. Adding bd's hooks needs jq, which
 # harden.sh installs.
 hook_beads() {
     local status=0 scratch="${TOOLS_WORK_DIR}/beads-home"
     bd metrics off </dev/null >/dev/null || tools_warn "Could not turn off bd's usage metrics; run bd metrics off."
-    if ! tool_installed claude && ! tool_installed codex && ! tool_installed opencode; then
+    if ! tool_installed claude && ! tool_installed codex && ! tool_installed opencode && ! tool_installed pi; then
         return 0
     fi
     if ! command -v jq >/dev/null 2>&1; then
@@ -805,6 +870,10 @@ hook_beads() {
     if tool_installed opencode; then
         tools_log "Installing Beads skill for OpenCode"
         install_beads_skill "$(opencode_config_dir)/skills" "$scratch" || status=1
+    fi
+    if tool_installed pi; then
+        tools_log "Installing Beads skill for Pi"
+        install_beads_skill "$(pi_config_dir)/skills" "$scratch" || status=1
     fi
     return "$status"
 }
@@ -878,9 +947,9 @@ print_tools_summary() {
     if tool_installed mise && ! command -v node >/dev/null 2>&1; then
         echo "  mise:   open a new terminal to get mise's Node on PATH."
     fi
-    if tool_installed claude || tool_installed codex || tool_installed opencode; then
+    if tool_installed claude || tool_installed codex || tool_installed opencode || tool_installed pi; then
         echo "  Login:  once, if not done yet: run claude, codex login --device-auth,"
-        echo "          and opencode (then /connect to pick a provider and paste its API key)."
+        echo "          opencode (then /connect), and pi (then /login to pick a provider)."
     fi
     # Codex runs a hook only once it is trusted, and asks again when one changes.
     if tool_installed codex && tool_installed beads; then

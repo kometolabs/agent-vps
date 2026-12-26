@@ -298,11 +298,13 @@ mkdir -p "$FAKE_HOME"
 check "copies the files" in_fake_home install_agent_home
 check "copies ${AGENT_NOTES} to the agent's home" \
     cmp -s "${ROOT_DIR}/${AGENT_HOME_SRC}/${AGENT_NOTES}" "${TMP}/home/${AGENT_NOTES}"
-check "wires ${AGENT_NOTES} into Claude Code, Codex and OpenCode" in_fake_home link_agent_notes
+check "wires ${AGENT_NOTES} into Claude Code, Codex, OpenCode and Pi" in_fake_home link_agent_notes
 check_eq "links Codex's global instructions to it" "../${AGENT_NOTES}" "$(readlink "${TMP}/home/.codex/${AGENT_NOTES}")"
 check "Codex's link reaches it" cmp -s "${TMP}/home/${AGENT_NOTES}" "${TMP}/home/.codex/${AGENT_NOTES}"
 check_eq "links OpenCode's global instructions to it" "../../${AGENT_NOTES}" "$(readlink "${TMP}/home/.config/opencode/${AGENT_NOTES}")"
 check "OpenCode's link reaches it" cmp -s "${TMP}/home/${AGENT_NOTES}" "${TMP}/home/.config/opencode/${AGENT_NOTES}"
+check_eq "links Pi's global instructions to it" "../../${AGENT_NOTES}" "$(readlink "${TMP}/home/.pi/agent/${AGENT_NOTES}")"
+check "Pi's link reaches it" cmp -s "${TMP}/home/${AGENT_NOTES}" "${TMP}/home/.pi/agent/${AGENT_NOTES}"
 check "Claude Code's user memory imports it" grep -qx "@~/${AGENT_NOTES}" "${TMP}/home/.claude/CLAUDE.md"
 FAKE_HOME="${TMP}/empty_home"
 mkdir -p "$FAKE_HOME"
@@ -361,7 +363,7 @@ check_eq "herdr installs hc" hc "$(tool_command herdr)"
 check_eq "context7 installs no command" "" "$(tool_command context7)"
 check_not "has no command for an unknown tool" tool_command foo
 
-check_eq "selects tools in install order, agents before beads" $'claude\ncodex\nbeads' "$(select_tools beads,codex,claude)"
+check_eq "selects tools in install order, agents before beads" $'claude\ncodex\npi\nbeads' "$(select_tools beads,codex,pi,claude)"
 check_eq "selects mise before agent-browser and the agents before context7" $'claude\nmise\nagent-browser\ncontext7' \
     "$(select_tools context7,agent-browser,mise,claude)"
 check_eq "selects one tool" herdr "$(select_tools herdr)"
@@ -541,6 +543,25 @@ check "links OpenCode into ~/.local/bin and finds it without ~/.opencode/bin on 
     [[ $(readlink "$HOME/.local/bin/opencode") == "$HOME/.opencode/bin/opencode" ]] || exit 3
     [[ $(command -v opencode) == "$HOME/.local/bin/opencode" ]] || exit 4
 ' _ "$opencode_home" "$TOOLS"
+
+echo "# Pi"
+pi_home="${TMP}/pi_home"
+# shellcheck disable=SC2016 # expanded by the test shell, not this one
+check "links Pi into ~/.local/bin and finds it without ~/.pi/agent/bin on PATH" bash -c '
+    HOME=$1
+    PATH=/usr/bin:/bin
+    AGENT_TOOLS_SOURCE_ONLY=1 source "$2"
+    use_local_bin
+    run_installer() {
+        mkdir -p "$HOME/.pi/agent/bin"
+        printf "#!/bin/sh\n" >"$HOME/.pi/agent/bin/pi"
+        chmod +x "$HOME/.pi/agent/bin/pi"
+    }
+    install_pi || exit 1
+    [[ -L "$HOME/.local/bin/pi" ]] || exit 2
+    [[ $(readlink "$HOME/.local/bin/pi") == "$HOME/.pi/agent/bin/pi" ]] || exit 3
+    [[ $(command -v pi) == "$HOME/.local/bin/pi" ]] || exit 4
+' _ "$pi_home" "$TOOLS"
 
 echo "# mise"
 mkdir -p "${TMP}/mise_home"
@@ -739,6 +760,56 @@ check "leaves the JSON file alone" cmp -s "${opencode_root}/opencode/opencode.js
 check "leaves the JSONC file alone" cmp -s "${opencode_root}/opencode/opencode.jsonc" "${TMP}/original-opencode.jsonc"
 unset OPENCODE_TEST_LOG OPENCODE_TEST_ARGS OPENCODE_TEST_CWD
 
+echo "# Pi context7"
+pi_stubs="${TMP}/pi_stubs"
+pi_path="${pi_stubs}:/usr/bin:/bin"
+pi_config_home="${TMP}/pi_config_home"
+mkdir -p "$pi_stubs"
+export PI_TEST_LOG="${TMP}/pi.log" PI_TEST_ARGS="${TMP}/pi.args" PI_TEST_CWD="${TMP}/pi.cwd"
+cat >"${pi_stubs}/pi" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$PI_TEST_LOG"
+printf '%s\n' "$@" >"$PI_TEST_ARGS"
+pwd >"$PI_TEST_CWD"
+exit "${PI_TEST_ADD_EXIT:-0}"
+EOF
+chmod +x "${pi_stubs}/pi"
+mkdir -p "${pi_config_home}/.pi/agent"
+printf '%s\n' '{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp","headers":{"Authorization":"Bearer saved-key"}}}}' \
+    >"${pi_config_home}/.pi/agent/mcp.json"
+check_eq "defaults Pi's config directory to ~/.pi/agent" "${pi_config_home}/.pi/agent" \
+    "$(HOME="$pi_config_home"; unset PI_CODING_AGENT_DIR; pi_config_dir)"
+check_eq "respects PI_CODING_AGENT_DIR" /opt/pi "$(PI_CODING_AGENT_DIR=/opt/pi pi_config_dir)"
+PATH="$pi_path" HOME="$pi_config_home" check "recognizes Pi's saved registration without network access" pi_context7_registered
+PATH="$pi_path" HOME="$pi_config_home" PI_CODING_AGENT_DIR="${pi_config_home}/missing" pi_context7_registered
+check_eq "distinguishes Pi's missing config from a read failure" 1 "$?"
+printf 'not JSON\n' >"${pi_config_home}/.pi/agent/mcp.json"
+PATH="$pi_path" HOME="$pi_config_home" pi_context7_registered
+check_eq "rejects malformed Pi MCP config" 2 "$?"
+: >"$PI_TEST_LOG"
+PATH="$pi_path" HOME="$pi_config_home" check_not "refuses to rewrite malformed Pi MCP config" register_context7_pi "" 2>/dev/null
+check_eq "makes no Pi CLI write after malformed config" "" "$(cat "$PI_TEST_LOG")"
+printf '%s\n' '{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp","headers":{"Authorization":"Bearer saved-key"}}}}' \
+    >"${pi_config_home}/.pi/agent/mcp.json"
+: >"$PI_TEST_LOG"
+PATH="$pi_path" HOME="$pi_config_home" check "keeps Pi's registration without a new key" register_context7_pi ""
+check_eq "makes no CLI call when Pi's registration is kept" "" "$(cat "$PI_TEST_LOG")"
+PATH="$pi_path" HOME="$pi_config_home" check "registers Pi with an API key through its CLI" \
+    register_context7_pi ctx7sk-0123456789
+check_eq "passes Pi the URL and key as separate arguments" \
+    $'mcp\nadd\ncontext7\n--url\nhttps://mcp.context7.com/mcp\n--header\nAuthorization=Bearer ctx7sk-0123456789' \
+    "$(cat "$PI_TEST_ARGS")"
+check_eq "runs Pi's global registration outside the current project" "$pi_config_home" "$(cat "$PI_TEST_CWD")"
+printf '%s\n' '{"mcpServers":{}}' >"${pi_config_home}/.pi/agent/mcp.json"
+CONTEXT7_KEYLESS=0
+PATH="$pi_path" HOME="$pi_config_home" check "registers Pi without an API key" register_context7_pi ""
+check_eq "omits Pi's headers without a key" \
+    $'mcp\nadd\ncontext7\n--url\nhttps://mcp.context7.com/mcp' "$(cat "$PI_TEST_ARGS")"
+check_eq "reports anonymous Context7 limits for Pi" 1 "$CONTEXT7_KEYLESS"
+PATH="$pi_path" HOME="$pi_config_home" PI_TEST_ADD_EXIT=7 check_not "propagates Pi's MCP add failure" \
+    register_context7_pi ctx7sk-0123456789
+unset PI_TEST_LOG PI_TEST_ARGS PI_TEST_CWD
+
 echo "# Codex rules"
 codex_rules="${TMP}/codex_rules"
 mkdir -p "${codex_rules}/rules"
@@ -888,8 +959,10 @@ case "$*" in
 esac
 EOF
     chmod +x "${beads_stubs}/bd"
-    printf '#!/bin/sh\nexit 0\n' >"${beads_stubs}/opencode"
-    chmod +x "${beads_stubs}/opencode"
+    for agent_command in opencode pi; do
+        printf '#!/bin/sh\nexit 0\n' >"${beads_stubs}/${agent_command}"
+        chmod +x "${beads_stubs}/${agent_command}"
+    done
     beads_home="${TMP}/beads_home"
     mkdir -p "${beads_home}/.claude" "${beads_home}/.codex"
     printf 'notes\n' >"${beads_home}/AGENTS.md"
@@ -909,7 +982,7 @@ EOF
         )
         beads_status+="$? "
     done
-    check_eq "installs Beads for Claude Code, Codex and OpenCode, twice" "0 0 " "$beads_status"
+    check_eq "installs Beads for Claude Code, Codex, OpenCode and Pi, twice" "0 0 " "$beads_status"
     check_eq "turns off bd's usage metrics in the agent's home first" "${beads_home}|metrics off" "$(head -n 1 "$BD_LOG")"
     check_eq "turns them off in the scratch home before bd setup runs there" "metrics off" \
         "$(grep -v "^${beads_home}|" "$BD_LOG" | head -n 1 | cut -d'|' -f2)"
@@ -930,6 +1003,9 @@ EOF
     check "installs bd's Beads skill for OpenCode" test -f "${beads_home}/.config/opencode/skills/beads/SKILL.md"
     check "installs the same skill for OpenCode" \
         cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.config/opencode/skills/beads/SKILL.md"
+    check "installs bd's Beads skill for Pi" test -f "${beads_home}/.pi/agent/skills/beads/SKILL.md"
+    check "installs the same skill for Pi" \
+        cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.pi/agent/skills/beads/SKILL.md"
     check_eq "names Claude Code claude in bd" claude "$(jq -r .env.BEADS_ACTOR "${beads_home}/.claude/settings.json")"
     check_eq "names Codex codex in bd, once" 1 "$(grep -cxF 'BEADS_ACTOR = "codex"' "${beads_home}/.codex/config.toml")"
     export BD_LOG="${TMP}/bd_opencode.log"
@@ -943,7 +1019,7 @@ EOF
         cd "$HOME" && hook_beads >/dev/null 2>&1
     )
     only_opencode_status=$?
-    check_eq "installs the Beads skill when only OpenCode is installed" 0 "$only_opencode_status"
+    check_eq "installs the Beads skill when only OpenCode and Pi are installed" 0 "$only_opencode_status"
     check "OpenCode receives the Beads skill without Claude Code or Codex" \
         test -f "${only_opencode_home}/.config/opencode/skills/beads/SKILL.md"
     unset BD_LOG

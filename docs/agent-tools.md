@@ -6,13 +6,13 @@ See the [README](../README.md#set-up-herdr-and-the-agents) for installation and 
 
 Temporary files go under `~/.cache/install-agent-tools` by default (or `$XDG_CACHE_HOME/install-agent-tools` when set). The script passes that location to vendor installers as `TMPDIR`, so their downloads use it too. An explicit `TMPDIR` overrides the default.
 
-Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. Claude Code, Codex and OpenCode also update themselves.
+Each tool comes from its vendor's official installer or package and lands in `agent`'s home, without sudo. The script refuses to run as root, as an account that can use sudo, or as one in an administrator or Docker group, because every agent runs with the access of the account it is installed in. Tools already installed are skipped. Claude Code, Codex, OpenCode and Pi also update themselves.
 
 ## Shared instructions
 
 The setup copies [agent-home/](../agent-home/) into `agent`'s home. Its [AGENTS.md](../agent-home/AGENTS.md) describes the available tools, resource limits, rootless Docker, preview ports, and rules for documentation, browser use, external actions, Codex commands, and GitHub access.
 
-`~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md` link to `~/AGENTS.md`; `~/.claude/CLAUDE.md` imports it. All three agents read these instructions in every project. The files belong to `agent`; add your own notes to `~/AGENTS.md`.
+`~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md` and `~/.pi/agent/AGENTS.md` link to `~/AGENTS.md`; `~/.claude/CLAUDE.md` imports it. All four agents read these instructions in every project. The files belong to `agent`; add your own notes to `~/AGENTS.md`.
 
 ## Beads
 
@@ -23,6 +23,7 @@ The setup copies [agent-home/](../agent-home/) into `agent`'s home. Its [AGENTS.
 | Claude Code | `~/.claude/skills/beads` | `~/.claude/settings.json` |
 | Codex | `~/.agents/skills/beads` | `~/.codex/hooks.json` |
 | OpenCode | `~/.config/opencode/skills/beads` | None; OpenCode loads the skill when needed |
+| Pi | `~/.pi/agent/skills/beads` | None; Pi loads the skill when needed |
 
 Claude Code and Codex hooks load `bd prime` at session start and after compaction in projects that use Beads. Every installer run refreshes the hooks and skills without adding Beads' workflow to the agents' instruction files. It runs `bd setup` in a scratch home instead of using `bd setup --global`, which would write that workflow into the instruction files.
 
@@ -40,13 +41,21 @@ Without those features, the installer reports Beads as FAILED instead of leaving
 
 [mise](https://mise.jdx.dev) installs language runtimes and CLI tools per user and per project, without sudo: Node, Python, Go and more. Node LTS and [uv](https://docs.astral.sh/uv/) become the defaults, and `~/.bashrc` gets mise's activation line, so a terminal opened afterwards has the versions each project asks for. `~/AGENTS.md` tells the agents to pin a project's versions with `mise use`.
 
+## Pi
+
+[Pi](https://pi.dev) is an extensible coding agent. Its managed installer pins dependencies and places `pi` in `~/.pi/agent/bin`; `install-agent-tools` links it into `~/.local/bin` for every shell. Run `pi`, then `/login` to connect a provider and `/model` to choose a model. `pi update` updates it, as does `install-agent-tools --only pi --update`.
+
 ## agent-browser
 
 [agent-browser](https://agent-browser.dev) lets agents open, click through and screenshot pages. It is installed with mise's Node into `~/.local`, as its native binary, so it runs without Node on PATH. It drives the system Google Chrome from the setup script; `agent-browser install` would download a Chrome that can't start its sandbox here.
 
 ## Context7
 
-[context7](https://context7.com) is a hosted MCP server with current library docs, registered with Claude Code, Codex and OpenCode. It works without an account at low rate limits, which every agent on the server shares. For higher limits, sign up at [context7.com/dashboard](https://context7.com/dashboard?tab=settings), create a free API key, and paste it when `install-agent-tools` asks; Enter skips it. To add or change the key later: `install-agent-tools --only context7 --update`.
+[context7](https://context7.com) is a hosted MCP server with current library docs, registered with Claude Code, Codex, OpenCode and Pi. It works without an account at low rate limits, which every agent on the server shares. For higher limits, sign up at [context7.com/dashboard](https://context7.com/dashboard?tab=settings), create a free API key, and paste it when `install-agent-tools` asks; Enter skips it. To add or change the key later: `install-agent-tools --only context7 --update`.
+
+### Pi configuration
+
+For Pi, registration uses `pi mcp add context7 --url`, which updates `~/.pi/agent/mcp.json` without connecting to the server. Status checks read that file directly with jq, so they need no network access. Without a new key, an existing registration and its credentials are left untouched.
 
 ### OpenCode configuration
 
@@ -97,4 +106,7 @@ curl -fsSL https://chatgpt.com/codex/install.sh | sh
 # OpenCode's installer updates ~/.bashrc; link it into ~/.local/bin for all shells
 curl -fsSL https://opencode.ai/v2/install | bash
 mkdir -p ~/.local/bin && ln -sfn ~/.opencode/bin/opencode ~/.local/bin/opencode
+# Pi's managed installer pins dependencies; link it into ~/.local/bin for all shells
+curl -fsSL https://pi.dev/install.sh | sh
+ln -sfn ~/.pi/agent/bin/pi ~/.local/bin/pi
 ```

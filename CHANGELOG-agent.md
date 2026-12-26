@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `install-agent-tools` installs and updates [Pi](https://pi.dev) with its managed installer, links `pi` into `~/.local/bin`, registers Context7 with it, and installs its Beads skill. Pi also reads the shared `~/AGENTS.md` instructions through `~/.pi/agent/AGENTS.md`.
+
 ### Changed
 
 - Simplified the README and moved detailed guidance to `docs/`.
