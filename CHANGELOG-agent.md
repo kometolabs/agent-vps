@@ -6,9 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-26
+
+Based on secure-ubuntu-server 2.0.0.
+
 ### Added
 
 - `install-agent-tools` installs and updates [Pi](https://pi.dev) with its managed installer, links `pi` into `~/.local/bin`, registers Context7 with it, and installs its Beads skill. Pi also reads the shared `~/AGENTS.md` instructions through `~/.pi/agent/AGENTS.md`.
+
+### Fixed
+
+- Pi installs after mise and uses mise's Node in non-interactive shells, so a fresh server can install it without a system Node.js.
 
 ### Changed
 
@@ -60,6 +68,7 @@ Based on secure-ubuntu-server 2.0.0.
 
 - `install-agent-tools` links OpenCode's binary into `~/.local/bin`, the folder the other agent tools use, so non-interactive shells that don't source `~/.bashrc` find it too. `--list`, context7 status and updates, and repeat runs now see OpenCode.
 
-[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.1.0...HEAD
+[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.2.0...HEAD
+[1.2.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.2.0
 [1.1.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.1.0
 [1.0.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.0.0

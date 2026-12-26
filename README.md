@@ -79,7 +79,7 @@ ssh root@your-server-ip
 Download the whole repository at one revision: the setup needs `harden.sh` beside it.
 
 ```bash
-REV=agent-v1.1.0  # better: a commit SHA you have reviewed
+REV=agent-v1.2.0  # better: a commit SHA you have reviewed
 curl -fsSL -o agent-vps.tar.gz "https://github.com/kometolabs/agent-vps/archive/${REV}.tar.gz"
 mkdir agent-vps && tar -xzf agent-vps.tar.gz -C agent-vps --strip-components=1
 cd agent-vps

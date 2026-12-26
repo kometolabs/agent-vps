@@ -288,7 +288,7 @@ check_eq "lists regular files, hidden ones included, but no links" $'.config/too
 # Runs a setup step with the agent's home in the folder FAKE_HOME.
 in_fake_home() {
     (
-        # shellcheck disable=SC2317 # called by the setup step
+        # shellcheck disable=SC2317,SC2329 # called indirectly by the setup step
         as_agent() { (cd "$FAKE_HOME" && "$@"); }
         "$@"
     ) >/dev/null 2>&1
@@ -366,6 +366,7 @@ check_not "has no command for an unknown tool" tool_command foo
 check_eq "selects tools in install order, agents before beads" $'claude\ncodex\npi\nbeads' "$(select_tools beads,codex,pi,claude)"
 check_eq "selects mise before agent-browser and the agents before context7" $'claude\nmise\nagent-browser\ncontext7' \
     "$(select_tools context7,agent-browser,mise,claude)"
+check_eq "selects mise before Pi and Pi before beads" $'mise\npi\nbeads' "$(select_tools beads,pi,mise)"
 check_eq "selects one tool" herdr "$(select_tools herdr)"
 check_eq "selects a tool named twice once" claude "$(select_tools claude,claude)"
 for list in "" foo claude,foo "claude codex" claude,,codex ,claude Claude; do
@@ -546,10 +547,15 @@ check "links OpenCode into ~/.local/bin and finds it without ~/.opencode/bin on 
 
 echo "# Pi"
 pi_home="${TMP}/pi_home"
+mkdir -p "${pi_home}/system-bin"
+for runtime in node npm; do
+    printf '#!/bin/sh\nexit 0\n' >"${pi_home}/system-bin/${runtime}"
+    chmod +x "${pi_home}/system-bin/${runtime}"
+done
 # shellcheck disable=SC2016 # expanded by the test shell, not this one
 check "links Pi into ~/.local/bin and finds it without ~/.pi/agent/bin on PATH" bash -c '
     HOME=$1
-    PATH=/usr/bin:/bin
+    PATH="$HOME/system-bin:/usr/bin:/bin"
     AGENT_TOOLS_SOURCE_ONLY=1 source "$2"
     use_local_bin
     run_installer() {
@@ -562,6 +568,31 @@ check "links Pi into ~/.local/bin and finds it without ~/.pi/agent/bin on PATH" 
     [[ $(readlink "$HOME/.local/bin/pi") == "$HOME/.pi/agent/bin/pi" ]] || exit 3
     [[ $(command -v pi) == "$HOME/.local/bin/pi" ]] || exit 4
 ' _ "$pi_home" "$TOOLS"
+# shellcheck disable=SC2016 # expanded by the test shell, not this one
+check "uses mise's Node PATH when installing Pi without system Node or npm" bash -c '
+    HOME=$1
+    AGENT_TOOLS_SOURCE_ONLY=1 source "$2"
+    command() {
+        if [[ $1 == -v && ($2 == node || $2 == npm) ]]; then return 1; fi
+        builtin command "$@"
+    }
+    tool_installed() { [[ $1 == mise ]]; }
+    mise() {
+        [[ $1 == exec && $2 == node@lts && $3 == -- && $4 == sh ]] || return 1
+        printf /mise/node/bin
+    }
+    run_installer() { printf %s "$PATH"; return 1; }
+    install_pi
+' _ "$pi_home" "$TOOLS" | grep -qx /mise/node/bin
+# shellcheck disable=SC2016 # expanded by the test shell, not this one
+check_not "explains Pi's Node requirement without mise" bash -c '
+    AGENT_TOOLS_SOURCE_ONLY=1 source "$1"
+    command() {
+        if [[ $1 == -v && ($2 == node || $2 == npm || $2 == mise) ]]; then return 1; fi
+        builtin command "$@"
+    }
+    install_pi
+' _ "$TOOLS" 2>/dev/null
 
 echo "# mise"
 mkdir -p "${TMP}/mise_home"

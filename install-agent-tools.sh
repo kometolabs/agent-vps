@@ -32,9 +32,9 @@
 # line, so a truncated download runs nothing.
 #
 
-# Agents come before beads and context7, which hook into them, and mise
-# before agent-browser, which runs on its Node.
-readonly -a AGENT_TOOLS=(claude codex opencode pi beads herdr mise agent-browser context7)
+# Agents come before beads and context7, which hook into them. mise comes
+# before Pi and agent-browser, which run on its Node.
+readonly -a AGENT_TOOLS=(claude codex opencode mise pi beads herdr agent-browser context7)
 readonly CLAUDE_INSTALLER_URL="https://claude.ai/install.sh"
 readonly CODEX_INSTALLER_URL="https://chatgpt.com/codex/install.sh"
 readonly OPENCODE_INSTALLER_URL="https://opencode.ai/v2/install"
@@ -376,8 +376,18 @@ install_opencode() {
 }
 
 # Pi's managed installer pins its dependencies and puts pi in ~/.pi/agent/bin.
-# Link it into ~/.local/bin so non-interactive shells find it too.
+# In a non-interactive shell its Node 22.19+ check cannot see mise's shims, so
+# give it mise's Node PATH when no other Node is installed. Link pi into
+# ~/.local/bin so non-interactive shells find it too.
 install_pi() {
+    if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+        if ! tool_installed mise; then
+            tools_warn "Pi needs Node.js 22.19 or newer. Install mise first: install-agent-tools --only mise,pi"
+            return 1
+        fi
+        # shellcheck disable=SC2016 # the child shell reports mise's PATH
+        PATH=$(mise exec "$MISE_NODE" -- sh -c 'printf %s "$PATH"') || return 1
+    fi
     run_installer pi "$PI_INSTALLER_URL" sh || return 1
     [[ -x "${HOME}/.pi/agent/bin/pi" ]] || return 1
     mkdir -p "${HOME}/.local/bin" || return 1

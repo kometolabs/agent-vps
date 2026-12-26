@@ -7,6 +7,7 @@ See the [README](../README.md) for first-time setup, previews, security limits, 
 The setup has been validated in these environments:
 
 - **Fresh Ubuntu 26.04 VM with [Headscale](https://github.com/juanfont/headscale):** installation, account boundaries, resource limits, rootless Docker, network exposure, reboots, global agent instructions including OpenCode's link, Google Chrome with agent-browser, mise, Beads hooks and OpenCode's Beads skill, Codex rules, and Context7 registration with Claude Code, Codex, and OpenCode.
+- **Disposable Ubuntu 26.04 cloud VM:** both test suites, mise's Node LTS and uv, Pi 1.12.0 through its managed installer, the `~/.local/bin/pi` link, startup through `mise exec`, and anonymous Context7 registration in Pi's global MCP configuration.
 - **Real server with Tailscale's free Personal plan and herdr's desktop and phone apps:** tailnet policy, Tailscale SSH, HTTP and HTTPS previews, `install-agent-tools`, Claude Code and Codex in herdr, and Beads hooked into both.
 
 Test changes on a disposable Ubuntu 26.04 VM before a release; see [RELEASE.md](../RELEASE.md).
