@@ -772,7 +772,7 @@ print_agent_summary() {
     echo "  herdr:    add the machine as ${AGENT_USER}@${name} (Tailscale SSH, no key needed)."
     if ((AGENT_TOOLS_INSTALLED == 1)); then
         echo "  Tools:    as ${AGENT_USER}, run install-agent-tools for Claude Code, Codex, OpenCode,"
-        echo "            Pi, Beads, herdr-core, mise, agent-browser and the context7 MCP server."
+        echo "            Pi, Beads, herdr-core, mise, agent-browser and the context7 and depguard MCP servers."
     fi
     if ((AGENT_NOTES_INSTALLED == 1)); then
         echo "  Notes:    ${AGENT_HOME}/${AGENT_NOTES} tells every agent what this server offers."

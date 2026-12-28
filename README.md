@@ -179,8 +179,11 @@ Tools come from vendor installers or packages and live in `agent`'s home. Existi
 | [mise](https://mise.jdx.dev) | Per-project runtimes; Node LTS and [uv](https://docs.astral.sh/uv/) are installed as defaults |
 | [agent-browser](https://agent-browser.dev) | Browser automation using the system Chrome |
 | [Context7](https://context7.com) | Current library docs via MCP, registered with all four agents |
+| [depguard](https://depguard.dev) | npm package audits via MCP, registered with all four agents |
 
 Context7 works without an account at shared, low rate limits. For higher limits, create a [free API key](https://context7.com/dashboard?tab=settings) and paste it when prompted; Enter skips it. Add or change it later with `install-agent-tools --only context7 --update`.
+
+depguard checks npm packages for malware and supply-chain risks before installation, and needs no account or key. Its MCP server is pinned to a version and runs with `npx` using mise's Node; `install-agent-tools --update` refreshes it. `~/AGENTS.md` tells agents to audit packages with `depguard_audit`, or `depguard_audit_bulk` for several packages, in a subagent first.
 
 See the [tool reference](docs/agent-tools.md) for integration details, Beads CPU compatibility, and Codex command approvals.
 

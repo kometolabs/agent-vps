@@ -10,7 +10,7 @@ Each tool comes from its vendor's official installer or package and lands in `ag
 
 ## Shared instructions
 
-The setup copies [agent-home/](../agent-home/) into `agent`'s home. Its [AGENTS.md](../agent-home/AGENTS.md) describes the available tools, resource limits, rootless Docker, preview ports, and rules for documentation, browser use, external actions, Codex commands, and GitHub access.
+The setup copies [agent-home/](../agent-home/) into `agent`'s home. Its [AGENTS.md](../agent-home/AGENTS.md) describes the available tools, resource limits, rootless Docker, preview ports, and rules for documentation, browser use, npm package audits, external actions, Codex commands, and GitHub access.
 
 `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md` and `~/.pi/agent/AGENTS.md` link to `~/AGENTS.md`; `~/.claude/CLAUDE.md` imports it. All four agents read these instructions in every project. The files belong to `agent`; add your own notes to `~/AGENTS.md`.
 
@@ -60,6 +60,12 @@ For Pi, registration uses `pi mcp add context7 --url`, which updates `~/.pi/agen
 ### OpenCode configuration
 
 For OpenCode, registration uses `opencode mcp add --global`. Status checks read the global configuration sources from `opencode --standalone debug config`, using jq (installed by the server setup) to inspect its JSON output. A fresh temporary server reads the saved config without relying on the MCP listing, which can be empty during startup. OpenCode handles its JSON/JSONC files and preserves comments; registration does not start an OAuth login. Without a new key, an existing registration is left untouched. If both global `opencode.json` and `opencode.jsonc` exist in `~/.config/opencode` (respecting `XDG_CONFIG_HOME`), consolidate them into one file before changing the registration: the CLI writes JSON first, while JSONC takes precedence when OpenCode loads them. The script refuses that ambiguous write.
+
+## depguard
+
+[depguard](https://depguard.dev) audits npm packages for known malware and supply-chain risk. Its MCP server is registered with Claude Code, Codex, OpenCode and Pi by default, with the pinned command `npx -y depguard-cli@1.26.1 --mcp`. Pinning avoids running whatever version is newest; no API key or account is needed. To move to the version the installer pins, run `install-agent-tools --only depguard --update` (or `--update` for every tool). It needs Node.js 18 or newer, which mise provides as the default.
+
+`~/AGENTS.md` tells agents to audit every npm package with `depguard_audit`, or `depguard_audit_bulk` when installing several packages, in a subagent before installing it. Registration uses `claude mcp add`, Codex's config file, `opencode mcp add --global`, and `pi mcp add` respectively. OpenCode's existing-config conflict check and Pi's malformed-config check apply to depguard as they do to context7. Status checks for Claude Code and Codex use their `mcp get` commands; OpenCode and Pi are checked offline from their persisted config files.
 
 ## Codex command approvals
 
