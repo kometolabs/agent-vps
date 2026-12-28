@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `install-agent-tools` registers the [depguard](https://depguard.dev) MCP server with Claude Code, Codex, OpenCode and Pi by default. It runs the pinned `depguard-cli@1.26.1` through `npx` and needs no account or key. `agent-home/AGENTS.md` tells agents to audit every npm package with `depguard_audit`, or `depguard_audit_bulk` for several packages, in a subagent before installing it.
+
 ## [1.2.0] - 2026-12-26
 
 Based on secure-ubuntu-server 2.0.0.

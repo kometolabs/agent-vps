@@ -3,13 +3,12 @@
 #
 # Installs the coding agent tools for the agent account: Claude Code, Codex,
 # OpenCode (opencode), Pi (pi), Beads (bd), herdr-core (hc), mise with Node LTS
-# and uv, and agent-browser, and registers the context7 MCP server with the
-# agents. Each
-# comes from its vendor's official installer or package and lands in the
-# account's home, without sudo. Optional: the tools can also be installed by
-# hand, as the README shows.
+# and uv, and agent-browser, and registers the context7 and depguard MCP
+# servers with the agents. Each comes from its vendor's official installer or
+# package and lands in the account's home, without sudo. Optional: the tools
+# can also be installed by hand, as the README shows.
 #
-# Usage: install-agent-tools [--only claude,codex,opencode,pi,beads,herdr,mise,agent-browser,context7] [--update]
+# Usage: install-agent-tools [--only claude,codex,opencode,pi,beads,herdr,mise,agent-browser,context7,depguard] [--update]
 #    or: install-agent-tools --list
 #
 # Run it as the agent account, for example in a herdr terminal, never as root
@@ -32,9 +31,9 @@
 # line, so a truncated download runs nothing.
 #
 
-# Agents come before beads and context7, which hook into them. mise comes
-# before Pi and agent-browser, which run on its Node.
-readonly -a AGENT_TOOLS=(claude codex opencode mise pi beads herdr agent-browser context7)
+# Agents come before beads and the MCP servers, which hook into them. mise
+# comes before Pi and agent-browser, which run on its Node.
+readonly -a AGENT_TOOLS=(claude codex opencode mise pi beads herdr agent-browser context7 depguard)
 readonly CLAUDE_INSTALLER_URL="https://claude.ai/install.sh"
 readonly CODEX_INSTALLER_URL="https://chatgpt.com/codex/install.sh"
 readonly OPENCODE_INSTALLER_URL="https://opencode.ai/v2/install"
@@ -48,6 +47,9 @@ readonly -a MISE_DEFAULTS=("$MISE_NODE" uv@latest)
 # shellcheck disable=SC2016 # expanded by ~/.bashrc, not here
 readonly MISE_ACTIVATION='eval "$(~/.local/bin/mise activate bash)"'
 readonly CONTEXT7_URL="https://mcp.context7.com/mcp"
+# Kept on one version on purpose: depguard's MCP server runs from npx, and a
+# pinned version avoids running whatever is newest. --update moves to this.
+readonly DEPGUARD_VERSION="1.26.1"
 
 TOOLS_WORK_DIR=""
 TOOLS_UPDATE=0
@@ -122,7 +124,7 @@ EOF
 # Tools
 # ---------------------------------------------------------
 
-# Prints the command a tool installs, or nothing for context7, an MCP server
+# Prints the command a tool installs, or nothing for an MCP server
 # registered with the agents rather than a command; fails for an unknown tool.
 tool_command() {
     case $1 in
@@ -134,7 +136,7 @@ tool_command() {
         herdr) echo hc ;;
         mise) echo mise ;;
         agent-browser) echo agent-browser ;;
-        context7) echo ;;
+        context7 | depguard) echo ;;
         *) return 1 ;;
     esac
 }
@@ -143,33 +145,49 @@ tool_installed() {
     local command
     command=$(tool_command "$1") || return 1
     if [[ -z $command ]]; then
-        context7_registered
+        case $1 in
+            context7) context7_registered ;;
+            depguard) depguard_registered ;;
+            *) return 1 ;;
+        esac
         return
     fi
     command -v "$command" >/dev/null 2>&1
 }
 
-# Succeeds when context7 is registered with every agent installed, and at
-# least one is.
-context7_registered() {
-    local agents=0
+# Succeeds when the MCP server $1 is registered with every agent installed,
+# and at least one is. $2 and $3 check OpenCode's and Pi's persisted config.
+mcp_registered() {
+    local server=$1 opencode_check=$2 pi_check=$3 agents=0
     if tool_installed claude; then
         agents=1
-        claude mcp get context7 >/dev/null 2>&1 || return 1
+        claude mcp get "$server" >/dev/null 2>&1 || return 1
     fi
     if tool_installed codex; then
         agents=1
-        codex mcp get context7 >/dev/null 2>&1 || return 1
+        codex mcp get "$server" >/dev/null 2>&1 || return 1
     fi
     if tool_installed opencode; then
         agents=1
-        opencode_context7_registered || return 1
+        "$opencode_check" || return 1
     fi
     if tool_installed pi; then
         agents=1
-        pi_context7_registered || return 1
+        "$pi_check" || return 1
     fi
     ((agents == 1))
+}
+
+# Succeeds when context7 is registered with every agent installed, and at
+# least one is.
+context7_registered() {
+    mcp_registered context7 opencode_context7_registered pi_context7_registered
+}
+
+# Succeeds when depguard is registered with every agent installed, and at
+# least one is.
+depguard_registered() {
+    mcp_registered depguard opencode_depguard_registered pi_depguard_registered
 }
 
 # Checks persisted global config through OpenCode's JSON output, so JSONC
@@ -177,19 +195,20 @@ context7_registered() {
 # the empty MCP listing while a cold server initializes. Only global source
 # documents count, even when the home directory has a project config.
 # Returns 2 when config cannot be read, rather than treating it as absent.
-opencode_context7_registered() {
-    local config directory status
+opencode_mcp_registered() {
+    local server=$1 config directory status
     if ! command -v jq >/dev/null 2>&1; then
-        tools_warn "Checking OpenCode's context7 registration needs jq, which is not installed."
+        tools_warn "Checking OpenCode's ${server} registration needs jq, which is not installed."
         return 2
     fi
     directory=$(realpath -ms -- "$(opencode_config_dir)") || return 2
     config=$(cd "$HOME" && opencode --standalone debug config 2>/dev/null) || return 2
-    if jq -e --arg json "${directory}/opencode.json" --arg jsonc "${directory}/opencode.jsonc" '
+    if jq -e --arg json "${directory}/opencode.json" --arg jsonc "${directory}/opencode.jsonc" \
+        --arg server "$server" '
         if type != "array" then error("Expected OpenCode config source documents")
         else any(.[];
             .type == "document" and (.path == $json or .path == $jsonc)
-            and ((.info.mcp.servers // {}) | has("context7")))
+            and ((.info.mcp.servers // {}) | has($server)))
         end
     ' <<<"$config" >/dev/null 2>&1; then
         return 0
@@ -199,6 +218,10 @@ opencode_context7_registered() {
         return 2
     fi
 }
+
+opencode_context7_registered() { opencode_mcp_registered context7; }
+
+opencode_depguard_registered() { opencode_mcp_registered depguard; }
 
 opencode_config_dir() { printf '%s/opencode' "${XDG_CONFIG_HOME:-${HOME}/.config}"; }
 
@@ -215,6 +238,20 @@ pi_context7_registered() {
     fi
     if [[ ! -e $config ]]; then return 1; fi
     jq -e '.mcpServers.context7.url == "https://mcp.context7.com/mcp"' "$config" >/dev/null 2>&1
+    local status=$?
+    if ((status == 1)); then return 1; fi
+    if ((status != 0)); then return 2; fi
+}
+
+pi_depguard_registered() {
+    local config
+    config="$(pi_config_dir)/mcp.json"
+    if ! command -v jq >/dev/null 2>&1; then
+        tools_warn "Checking Pi's depguard registration needs jq, which is not installed."
+        return 2
+    fi
+    if [[ ! -e $config ]]; then return 1; fi
+    jq -e '.mcpServers.depguard | type == "object"' "$config" >/dev/null 2>&1
     local status=$?
     if ((status == 1)); then return 1; fi
     if ((status != 0)); then return 2; fi
@@ -607,6 +644,89 @@ install_context7() {
     fi
     if tool_installed pi; then
         register_context7_pi "$key" || status=1
+    fi
+    return "$status"
+}
+
+# Prints Codex's config table for depguard, whose stdio server runs from npx.
+render_codex_depguard() {
+    printf '\n[mcp_servers.depguard]\ncommand = "npx"\nargs = ["-y", "depguard-cli@%s", "--mcp"]\n' \
+        "$DEPGUARD_VERSION"
+}
+
+# Registers depguard with Claude Code at user scope, replacing an earlier
+# registration so an update moves to the pinned version.
+register_depguard_claude() {
+    if claude mcp get depguard >/dev/null 2>&1; then
+        claude mcp remove --scope user depguard >/dev/null || return 1
+    fi
+    tools_log "Registering depguard with Claude Code"
+    claude mcp add --scope user depguard -- npx -y "depguard-cli@${DEPGUARD_VERSION}" --mcp
+}
+
+# Registers depguard with Codex by writing its config table directly, like
+# context7, so no CLI starts a login flow. Replaces an earlier registration.
+register_depguard_codex() {
+    local config
+    config=$(codex_config_file)
+    if codex mcp get depguard >/dev/null 2>&1; then
+        codex mcp remove depguard >/dev/null || return 1
+    fi
+    tools_log "Registering depguard with Codex"
+    mkdir -p "$(dirname "$config")" || return 1
+    render_codex_depguard >>"$config"
+}
+
+# OpenCode's MCP CLI replaces the entry and preserves the rest of the config.
+# Refuses the ambiguous write when both global config files exist, as for
+# context7.
+register_depguard_opencode() {
+    local directory
+    directory=$(opencode_config_dir)
+    if [[ -f ${directory}/opencode.json && -f ${directory}/opencode.jsonc ]]; then
+        tools_warn "OpenCode has both ${directory}/opencode.json and opencode.jsonc. Consolidate them into one global config before updating depguard: its MCP CLI writes JSON first, while JSONC takes precedence."
+        return 1
+    fi
+    mkdir -p -- "$directory" || return 1
+    tools_log "Registering depguard with OpenCode"
+    (cd "$HOME" && opencode mcp add depguard --global -- npx -y "depguard-cli@${DEPGUARD_VERSION}" --mcp)
+}
+
+# Pi's CLI replaces the entry and preserves the rest of mcp.json. Leave a
+# malformed config alone, as for context7.
+register_depguard_pi() {
+    local status=0
+    if [[ -e $(pi_config_dir)/mcp.json ]]; then
+        pi_depguard_registered || status=$?
+        if ((status != 0 && status != 1)); then
+            tools_warn "Could not read Pi's mcp.json; its registration was left alone."
+            return 1
+        fi
+    fi
+    tools_log "Registering depguard with Pi"
+    (cd "$HOME" && pi mcp add depguard -- npx -y "depguard-cli@${DEPGUARD_VERSION}" --mcp)
+}
+
+# Registers the depguard MCP server, for auditing npm packages before
+# installation, with the installed agents. Its CLI is pinned and runs from
+# npx with mise's Node; --update replaces an earlier registration.
+install_depguard() {
+    local status=0
+    if ! tool_installed claude && ! tool_installed codex && ! tool_installed opencode && ! tool_installed pi; then
+        tools_warn "depguard is registered with Claude Code, Codex, OpenCode or Pi; install one of them first."
+        return 1
+    fi
+    if tool_installed claude; then
+        register_depguard_claude || status=1
+    fi
+    if tool_installed codex; then
+        register_depguard_codex || status=1
+    fi
+    if tool_installed opencode; then
+        register_depguard_opencode || status=1
+    fi
+    if tool_installed pi; then
+        register_depguard_pi || status=1
     fi
     return "$status"
 }

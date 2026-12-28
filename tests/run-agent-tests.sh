@@ -361,11 +361,14 @@ for tool in "${AGENT_TOOLS[@]}"; do
 done
 check_eq "herdr installs hc" hc "$(tool_command herdr)"
 check_eq "context7 installs no command" "" "$(tool_command context7)"
+check_eq "depguard installs no command" "" "$(tool_command depguard)"
 check_not "has no command for an unknown tool" tool_command foo
 
 check_eq "selects tools in install order, agents before beads" $'claude\ncodex\npi\nbeads' "$(select_tools beads,codex,pi,claude)"
 check_eq "selects mise before agent-browser and the agents before context7" $'claude\nmise\nagent-browser\ncontext7' \
     "$(select_tools context7,agent-browser,mise,claude)"
+check_eq "selects context7 before depguard and both after the agents" $'claude\ncontext7\ndepguard' \
+    "$(select_tools depguard,context7,claude)"
 check_eq "selects mise before Pi and Pi before beads" $'mise\npi\nbeads' "$(select_tools beads,pi,mise)"
 check_eq "selects one tool" herdr "$(select_tools herdr)"
 check_eq "selects a tool named twice once" claude "$(select_tools claude,claude)"
@@ -840,6 +843,111 @@ check_eq "reports anonymous Context7 limits for Pi" 1 "$CONTEXT7_KEYLESS"
 PATH="$pi_path" HOME="$pi_config_home" PI_TEST_ADD_EXIT=7 check_not "propagates Pi's MCP add failure" \
     register_context7_pi ctx7sk-0123456789
 unset PI_TEST_LOG PI_TEST_ARGS PI_TEST_CWD
+
+echo "# depguard"
+check_eq "finds the pinned depguard version" 1.26.1 "$DEPGUARD_VERSION"
+check "renders Codex's depguard table" grep -qx '\[mcp_servers.depguard\]' <<<"$(render_codex_depguard)"
+check "runs depguard from npx" grep -qx 'command = "npx"' <<<"$(render_codex_depguard)"
+check "pins depguard in Codex's command args" \
+    grep -qxF 'args = ["-y", "depguard-cli@1.26.1", "--mcp"]' <<<"$(render_codex_depguard)"
+
+rm -f "${stubs}/registered-claude" "${stubs}/registered-codex"
+: >"${stubs}/claude.log"
+PATH="$stub_path" register_depguard_claude >/dev/null
+check_eq "registers depguard with Claude Code at user scope" \
+    "mcp add --scope user depguard -- npx -y depguard-cli@1.26.1 --mcp" \
+    "$(grep '^mcp add' "${stubs}/claude.log")"
+check_not "does not remove a missing Claude Code registration" \
+    grep -q '^mcp remove' "${stubs}/claude.log"
+touch "${stubs}/registered-claude"
+: >"${stubs}/claude.log"
+PATH="$stub_path" register_depguard_claude >/dev/null
+check "replaces Claude Code's depguard registration on update" \
+    grep -qx 'mcp remove --scope user depguard' "${stubs}/claude.log"
+
+dep_codex="${TMP}/depguard_codex"
+mkdir -p "$dep_codex"
+printf 'model = "gpt-5"\n' >"${dep_codex}/config.toml"
+: >"${stubs}/codex.log"
+PATH="$stub_path" CODEX_HOME="$dep_codex" register_depguard_codex >/dev/null
+check_not "writes Codex's depguard config without codex mcp add" grep -q '^mcp add' "${stubs}/codex.log"
+check "keeps Codex's other settings with depguard" grep -qx 'model = "gpt-5"' "${dep_codex}/config.toml"
+check "adds depguard to Codex's config" grep -qx '\[mcp_servers.depguard\]' "${dep_codex}/config.toml"
+if python3 -c 'import tomllib' 2>/dev/null; then
+    check_eq "leaves valid TOML with depguard's command" "npx -y depguard-cli@1.26.1 --mcp" \
+        "$(python3 -c 'import sys, tomllib; s = tomllib.load(open(sys.argv[1], "rb"))["mcp_servers"]["depguard"]; print(" ".join([s["command"], *s["args"]]))' \
+            "${dep_codex}/config.toml")"
+fi
+touch "${stubs}/registered-codex"
+: >"${stubs}/codex.log"
+PATH="$stub_path" CODEX_HOME="$dep_codex" register_depguard_codex >/dev/null
+check "removes Codex's old depguard registration on update" \
+    grep -qx 'mcp remove depguard' "${stubs}/codex.log"
+
+export OPENCODE_TEST_LOG="${TMP}/depguard_opencode.log" OPENCODE_TEST_ARGS="${TMP}/depguard_opencode.args"
+dep_opencode_root="${TMP}/depguard_opencode"
+: >"$OPENCODE_TEST_LOG"
+PATH="$opencode_path" XDG_CONFIG_HOME="$dep_opencode_root" check "registers depguard with OpenCode" \
+    register_depguard_opencode
+check_eq "passes OpenCode depguard's pinned npx command at global scope" \
+    $'mcp\nadd\ndepguard\n--global\n--\nnpx\n-y\ndepguard-cli@1.26.1\n--mcp' \
+    "$(cat "$OPENCODE_TEST_ARGS")"
+dep_opencode_registration=$(jq -cn --arg path "${dep_opencode_root}/opencode/opencode.json" '
+    [{type: "document", path: $path, info: {mcp: {servers: {depguard: {
+        type: "local", command: ["npx", "-y", "depguard-cli@1.26.1", "--mcp"]
+    }}}}}]
+')
+PATH="$opencode_path" XDG_CONFIG_HOME="$dep_opencode_root" OPENCODE_TEST_CONFIG="$dep_opencode_registration" \
+    check "recognizes depguard's persisted OpenCode registration" opencode_depguard_registered
+config=$(jq '.[0].info.mcp.servers = {"depguard-extra": .[0].info.mcp.servers.depguard}' <<<"$dep_opencode_registration")
+PATH="$opencode_path" XDG_CONFIG_HOME="$dep_opencode_root" OPENCODE_TEST_CONFIG="$config" \
+    check_not "matches only the depguard server name" opencode_depguard_registered
+dep_opencode_conflict="${TMP}/depguard_opencode_conflict"
+mkdir -p "${dep_opencode_conflict}/opencode"
+printf '{}\n' >"${dep_opencode_conflict}/opencode/opencode.json"
+printf '{}\n' >"${dep_opencode_conflict}/opencode/opencode.jsonc"
+: >"$OPENCODE_TEST_LOG"
+PATH="$opencode_path" XDG_CONFIG_HOME="$dep_opencode_conflict" check_not \
+    "guards depguard registration when both OpenCode config files exist" register_depguard_opencode 2>/dev/null
+check_eq "makes no OpenCode write for depguard with conflicting config files" "" "$(cat "$OPENCODE_TEST_LOG")"
+PATH="$opencode_path" XDG_CONFIG_HOME="$dep_opencode_root" OPENCODE_TEST_ADD_EXIT=7 \
+    check_not "propagates OpenCode's depguard add failure" register_depguard_opencode
+
+export PI_TEST_LOG="${TMP}/depguard_pi.log" PI_TEST_ARGS="${TMP}/depguard_pi.args" PI_TEST_CWD="${TMP}/depguard_pi.cwd"
+dep_pi_home="${TMP}/depguard_pi_home"
+mkdir -p "${dep_pi_home}/.pi/agent"
+printf 'not JSON\n' >"${dep_pi_home}/.pi/agent/mcp.json"
+PATH="$pi_path" HOME="$dep_pi_home" pi_depguard_registered
+check_eq "rejects malformed Pi MCP config for depguard" 2 "$?"
+: >"$PI_TEST_LOG"
+PATH="$pi_path" HOME="$dep_pi_home" check_not "refuses to rewrite malformed Pi MCP config for depguard" \
+    register_depguard_pi 2>/dev/null
+check_eq "makes no Pi CLI call after malformed depguard config" "" "$(cat "$PI_TEST_LOG")"
+printf '%s\n' '{"mcpServers":{"depguard":{"command":"npx","args":["-y","depguard-cli@1.26.1","--mcp"]}}}' \
+    >"${dep_pi_home}/.pi/agent/mcp.json"
+PATH="$pi_path" HOME="$dep_pi_home" check "recognizes Pi's depguard registration offline" pi_depguard_registered
+printf '%s\n' '{"mcpServers":{}}' >"${dep_pi_home}/.pi/agent/mcp.json"
+PATH="$pi_path" HOME="$dep_pi_home" check "registers depguard with Pi through its CLI" register_depguard_pi
+check_eq "passes Pi depguard's pinned npx command after --" \
+    $'mcp\nadd\ndepguard\n--\nnpx\n-y\ndepguard-cli@1.26.1\n--mcp' "$(cat "$PI_TEST_ARGS")"
+check_eq "runs Pi's depguard registration outside the current project" "$dep_pi_home" "$(cat "$PI_TEST_CWD")"
+PATH="$pi_path" HOME="$dep_pi_home" PI_TEST_ADD_EXIT=7 check_not "propagates Pi's depguard add failure" \
+    register_depguard_pi
+
+rm -f "${stubs}/registered-claude" "${stubs}/registered-codex"
+PATH="$stub_path" check_not "depguard is not registered while the agents lack it" \
+    bash -c "PATH='${stub_path}'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; depguard_registered"
+touch "${stubs}/registered-claude"
+PATH="$stub_path" check_not "depguard is not registered while Codex lacks it" \
+    bash -c "PATH='${stub_path}'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; depguard_registered"
+touch "${stubs}/registered-codex"
+PATH="$stub_path" check "depguard is registered when every installed agent has it" \
+    bash -c "PATH='${stub_path}'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; depguard_registered"
+check_not "depguard is not registered without agents" \
+    bash -c "PATH='${TMP}/no-bin'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; depguard_registered"
+check_not "depguard needs an installed agent" \
+    bash -c "PATH='${TMP}/no-bin'; AGENT_TOOLS_SOURCE_ONLY=1 source '${TOOLS}'; install_depguard" 2>/dev/null
+unset OPENCODE_TEST_LOG OPENCODE_TEST_ARGS PI_TEST_LOG PI_TEST_ARGS PI_TEST_CWD PI_TEST_ADD_EXIT
 
 echo "# Codex rules"
 codex_rules="${TMP}/codex_rules"
