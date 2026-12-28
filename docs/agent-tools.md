@@ -63,9 +63,9 @@ For OpenCode, registration uses `opencode mcp add --global`. Status checks read 
 
 ## depguard
 
-[depguard](https://depguard.dev) audits npm packages for known malware and supply-chain risk. Its MCP server is registered with Claude Code, Codex, OpenCode and Pi by default, with the pinned command `npx -y depguard-cli@1.26.1 --mcp`. Pinning avoids running whatever version is newest; no API key or account is needed. To move to the version the installer pins, run `install-agent-tools --only depguard --update` (or `--update` for every tool). It needs Node.js 18 or newer, which mise provides as the default.
+[depguard](https://depguard.dev) audits npm packages for known malware and supply-chain risk. Its MCP server is registered with Claude Code, Codex, OpenCode and Pi by default, with the pinned command `npx -y depguard-cli@1.27.0 --mcp`. Pinning avoids running whatever version is newest; no API key or account is needed. To move to the version the installer pins, run `install-agent-tools --only depguard --update` (or `--update` for every tool). It needs Node.js 18 or newer, which mise provides as the default.
 
-`~/AGENTS.md` tells agents to audit every npm package with `depguard_audit`, or `depguard_audit_bulk` when installing several packages, in a subagent before installing it. Registration uses `claude mcp add`, Codex's config file, `opencode mcp add --global`, and `pi mcp add` respectively. OpenCode's existing-config conflict check and Pi's malformed-config check apply to depguard as they do to context7. Status checks for Claude Code and Codex use their `mcp get` commands; OpenCode and Pi are checked offline from their persisted config files.
+`~/AGENTS.md` tells agents to check every npm package with `depguard_guard` before installing it, and to check lock files with `depguard_audit_project`. `depguard_guard` answers `allow`, `warn` or `block`; the agent asks the user on `warn` and doesn't install on `block`. Registration uses `claude mcp add`, Codex's config file, `opencode mcp add --global`, and `pi mcp add` respectively. OpenCode's existing-config conflict check and Pi's malformed-config check apply to depguard as they do to context7. Status checks for Claude Code and Codex use their `mcp get` commands; OpenCode and Pi are checked offline from their persisted config files.
 
 ## Codex command approvals
 

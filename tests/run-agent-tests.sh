@@ -845,17 +845,17 @@ PATH="$pi_path" HOME="$pi_config_home" PI_TEST_ADD_EXIT=7 check_not "propagates 
 unset PI_TEST_LOG PI_TEST_ARGS PI_TEST_CWD
 
 echo "# depguard"
-check_eq "finds the pinned depguard version" 1.26.1 "$DEPGUARD_VERSION"
+check_eq "finds the pinned depguard version" 1.27.0 "$DEPGUARD_VERSION"
 check "renders Codex's depguard table" grep -qx '\[mcp_servers.depguard\]' <<<"$(render_codex_depguard)"
 check "runs depguard from npx" grep -qx 'command = "npx"' <<<"$(render_codex_depguard)"
 check "pins depguard in Codex's command args" \
-    grep -qxF 'args = ["-y", "depguard-cli@1.26.1", "--mcp"]' <<<"$(render_codex_depguard)"
+    grep -qxF 'args = ["-y", "depguard-cli@1.27.0", "--mcp"]' <<<"$(render_codex_depguard)"
 
 rm -f "${stubs}/registered-claude" "${stubs}/registered-codex"
 : >"${stubs}/claude.log"
 PATH="$stub_path" register_depguard_claude >/dev/null
 check_eq "registers depguard with Claude Code at user scope" \
-    "mcp add --scope user depguard -- npx -y depguard-cli@1.26.1 --mcp" \
+    "mcp add --scope user depguard -- npx -y depguard-cli@1.27.0 --mcp" \
     "$(grep '^mcp add' "${stubs}/claude.log")"
 check_not "does not remove a missing Claude Code registration" \
     grep -q '^mcp remove' "${stubs}/claude.log"
@@ -874,7 +874,7 @@ check_not "writes Codex's depguard config without codex mcp add" grep -q '^mcp a
 check "keeps Codex's other settings with depguard" grep -qx 'model = "gpt-5"' "${dep_codex}/config.toml"
 check "adds depguard to Codex's config" grep -qx '\[mcp_servers.depguard\]' "${dep_codex}/config.toml"
 if python3 -c 'import tomllib' 2>/dev/null; then
-    check_eq "leaves valid TOML with depguard's command" "npx -y depguard-cli@1.26.1 --mcp" \
+    check_eq "leaves valid TOML with depguard's command" "npx -y depguard-cli@1.27.0 --mcp" \
         "$(python3 -c 'import sys, tomllib; s = tomllib.load(open(sys.argv[1], "rb"))["mcp_servers"]["depguard"]; print(" ".join([s["command"], *s["args"]]))' \
             "${dep_codex}/config.toml")"
 fi
@@ -890,11 +890,11 @@ dep_opencode_root="${TMP}/depguard_opencode"
 PATH="$opencode_path" XDG_CONFIG_HOME="$dep_opencode_root" check "registers depguard with OpenCode" \
     register_depguard_opencode
 check_eq "passes OpenCode depguard's pinned npx command at global scope" \
-    $'mcp\nadd\ndepguard\n--global\n--\nnpx\n-y\ndepguard-cli@1.26.1\n--mcp' \
+    $'mcp\nadd\ndepguard\n--global\n--\nnpx\n-y\ndepguard-cli@1.27.0\n--mcp' \
     "$(cat "$OPENCODE_TEST_ARGS")"
 dep_opencode_registration=$(jq -cn --arg path "${dep_opencode_root}/opencode/opencode.json" '
     [{type: "document", path: $path, info: {mcp: {servers: {depguard: {
-        type: "local", command: ["npx", "-y", "depguard-cli@1.26.1", "--mcp"]
+        type: "local", command: ["npx", "-y", "depguard-cli@1.27.0", "--mcp"]
     }}}}}]
 ')
 PATH="$opencode_path" XDG_CONFIG_HOME="$dep_opencode_root" OPENCODE_TEST_CONFIG="$dep_opencode_registration" \
@@ -923,13 +923,13 @@ check_eq "rejects malformed Pi MCP config for depguard" 2 "$?"
 PATH="$pi_path" HOME="$dep_pi_home" check_not "refuses to rewrite malformed Pi MCP config for depguard" \
     register_depguard_pi 2>/dev/null
 check_eq "makes no Pi CLI call after malformed depguard config" "" "$(cat "$PI_TEST_LOG")"
-printf '%s\n' '{"mcpServers":{"depguard":{"command":"npx","args":["-y","depguard-cli@1.26.1","--mcp"]}}}' \
+printf '%s\n' '{"mcpServers":{"depguard":{"command":"npx","args":["-y","depguard-cli@1.27.0","--mcp"]}}}' \
     >"${dep_pi_home}/.pi/agent/mcp.json"
 PATH="$pi_path" HOME="$dep_pi_home" check "recognizes Pi's depguard registration offline" pi_depguard_registered
 printf '%s\n' '{"mcpServers":{}}' >"${dep_pi_home}/.pi/agent/mcp.json"
 PATH="$pi_path" HOME="$dep_pi_home" check "registers depguard with Pi through its CLI" register_depguard_pi
 check_eq "passes Pi depguard's pinned npx command after --" \
-    $'mcp\nadd\ndepguard\n--\nnpx\n-y\ndepguard-cli@1.26.1\n--mcp' "$(cat "$PI_TEST_ARGS")"
+    $'mcp\nadd\ndepguard\n--\nnpx\n-y\ndepguard-cli@1.27.0\n--mcp' "$(cat "$PI_TEST_ARGS")"
 check_eq "runs Pi's depguard registration outside the current project" "$dep_pi_home" "$(cat "$PI_TEST_CWD")"
 PATH="$pi_path" HOME="$dep_pi_home" PI_TEST_ADD_EXIT=7 check_not "propagates Pi's depguard add failure" \
     register_depguard_pi

@@ -183,7 +183,7 @@ Tools come from vendor installers or packages and live in `agent`'s home. Existi
 
 Context7 works without an account at shared, low rate limits. For higher limits, create a [free API key](https://context7.com/dashboard?tab=settings) and paste it when prompted; Enter skips it. Add or change it later with `install-agent-tools --only context7 --update`.
 
-depguard checks npm packages for malware and supply-chain risks before installation, and needs no account or key. Its MCP server is pinned to a version and runs with `npx` using mise's Node; `install-agent-tools --update` refreshes it. `~/AGENTS.md` tells agents to audit packages with `depguard_audit`, or `depguard_audit_bulk` for several packages, in a subagent first.
+depguard checks npm packages for malware and supply-chain risks before installation, and needs no account or key. Its MCP server is pinned to a version and runs with `npx` using mise's Node; `install-agent-tools --update` refreshes it. `~/AGENTS.md` tells agents to check each package with `depguard_guard` before installing it, and projects with a lock file with `depguard_audit_project`.
 
 See the [tool reference](docs/agent-tools.md) for integration details, Beads CPU compatibility, and Codex command approvals.
 

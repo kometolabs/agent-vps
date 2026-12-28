@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The npm rule in `~/AGENTS.md` uses `depguard_guard`, which answers `allow`, `warn` or `block` for one package, instead of `depguard_audit` and `depguard_audit_bulk`. Lock files are checked with `depguard_audit_project`.
+- depguard is pinned to 1.27.0, from 1.26.1. `install-agent-tools --only depguard --update` moves an existing server to it.
+
 ## [1.3.0] - 2026-12-28
 
 Based on secure-ubuntu-server 2.0.0.

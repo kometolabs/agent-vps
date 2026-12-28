@@ -49,7 +49,7 @@ readonly MISE_ACTIVATION='eval "$(~/.local/bin/mise activate bash)"'
 readonly CONTEXT7_URL="https://mcp.context7.com/mcp"
 # Kept on one version on purpose: depguard's MCP server runs from npx, and a
 # pinned version avoids running whatever is newest. --update moves to this.
-readonly DEPGUARD_VERSION="1.26.1"
+readonly DEPGUARD_VERSION="1.27.0"
 
 TOOLS_WORK_DIR=""
 TOOLS_UPDATE=0
