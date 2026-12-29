@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The npm rule in `~/AGENTS.md` uses `depguard_guard`, which answers `allow`, `warn` or `block` for one package, instead of `depguard_audit` and `depguard_audit_bulk`. Lock files are checked with `depguard_audit_project`.
+- The npm rule in `~/AGENTS.md` uses `depguard_guard`, which answers `allow`, `warn` or `block` for one package, instead of `depguard_audit` and `depguard_audit_bulk`. Lock files are checked with `depguard_audit_project`, development dependencies included, and its findings map to the same answers: malware blocks the install, and other risks need the user's yes.
 - depguard is pinned to 1.27.0, from 1.26.1. `install-agent-tools --only depguard --update` moves an existing server to it.
 
 ## [1.3.1] - 2026-12-29
