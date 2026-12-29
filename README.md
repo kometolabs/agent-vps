@@ -79,7 +79,7 @@ ssh root@your-server-ip
 Download the whole repository at one revision: the setup needs `harden.sh` beside it.
 
 ```bash
-REV=agent-v1.3.0  # better: a commit SHA you have reviewed
+REV=agent-v1.3.1  # better: a commit SHA you have reviewed
 curl -fsSL -o agent-vps.tar.gz "https://github.com/kometolabs/agent-vps/archive/${REV}.tar.gz"
 mkdir agent-vps && tar -xzf agent-vps.tar.gz -C agent-vps --strip-components=1
 cd agent-vps
@@ -183,7 +183,7 @@ Tools come from vendor installers or packages and live in `agent`'s home. Existi
 
 Context7 works without an account at shared, low rate limits. For higher limits, create a [free API key](https://context7.com/dashboard?tab=settings) and paste it when prompted; Enter skips it. Add or change it later with `install-agent-tools --only context7 --update`.
 
-depguard checks npm packages for malware and supply-chain risks before installation, and needs no account or key. Its MCP server is pinned to a version and runs with `npx` using mise's Node; `install-agent-tools --update` refreshes it. `~/AGENTS.md` tells agents to check each package with `depguard_guard` before installing it, and projects with a lock file with `depguard_audit_project`.
+depguard checks npm packages for malware and supply-chain risks before installation, and needs no account or key. Its MCP server is pinned to a version and runs with `npx` through mise's full path, using mise's Node LTS, so it starts however the agent was launched; `install-agent-tools --update` refreshes it. `~/AGENTS.md` tells agents to check each package with `depguard_guard` before installing it, and projects with a lock file with `depguard_audit_project`.
 
 See the [tool reference](docs/agent-tools.md) for integration details, Beads CPU compatibility, and Codex command approvals.
 

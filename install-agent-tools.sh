@@ -47,8 +47,9 @@ readonly -a MISE_DEFAULTS=("$MISE_NODE" uv@latest)
 # shellcheck disable=SC2016 # expanded by ~/.bashrc, not here
 readonly MISE_ACTIVATION='eval "$(~/.local/bin/mise activate bash)"'
 readonly CONTEXT7_URL="https://mcp.context7.com/mcp"
-# Kept on one version on purpose: depguard's MCP server runs from npx, and a
-# pinned version avoids running whatever is newest. --update moves to this.
+# Kept on one version on purpose: depguard's MCP server runs from npx through
+# mise, and a pinned version avoids running whatever is newest. --update moves
+# to this.
 readonly DEPGUARD_VERSION="1.27.0"
 
 TOOLS_WORK_DIR=""
@@ -648,20 +649,45 @@ install_context7() {
     return "$status"
 }
 
-# Prints Codex's config table for depguard, whose stdio server runs from npx.
+# Prints the command the agents start depguard's MCP server with, one word
+# per line. Each agent starts it with the PATH the agent inherited, and
+# mise's Node is on PATH only in shells that ran mise's activation from
+# ~/.bashrc, which non-interactive shells skip. So npx runs through mise by
+# its full path, with Node LTS. -C starts it in the home directory instead
+# of the project: mise exec trusts the config it loads, so in a project it
+# would run that project's mise hooks and env scripts at every session start.
+depguard_command() {
+    printf '%s\n' "${HOME}/.local/bin/mise" -C "$HOME" exec "$MISE_NODE" -- \
+        npx -y "depguard-cli@${DEPGUARD_VERSION}" --mcp
+}
+
+# Prints $1 as a TOML basic string.
+toml_string() {
+    local value=${1//\\/\\\\}
+    printf '"%s"' "${value//\"/\\\"}"
+}
+
+# Prints Codex's config table for depguard's stdio server.
 render_codex_depguard() {
-    printf '\n[mcp_servers.depguard]\ncommand = "npx"\nargs = ["-y", "depguard-cli@%s", "--mcp"]\n' \
-        "$DEPGUARD_VERSION"
+    local word args=""
+    local -a command
+    mapfile -t command < <(depguard_command)
+    for word in "${command[@]:1}"; do
+        args+="${args:+, }$(toml_string "$word")"
+    done
+    printf '\n[mcp_servers.depguard]\ncommand = %s\nargs = [%s]\n' "$(toml_string "${command[0]}")" "$args"
 }
 
 # Registers depguard with Claude Code at user scope, replacing an earlier
 # registration so an update moves to the pinned version.
 register_depguard_claude() {
+    local -a command
+    mapfile -t command < <(depguard_command)
     if claude mcp get depguard >/dev/null 2>&1; then
         claude mcp remove --scope user depguard >/dev/null || return 1
     fi
     tools_log "Registering depguard with Claude Code"
-    claude mcp add --scope user depguard -- npx -y "depguard-cli@${DEPGUARD_VERSION}" --mcp
+    claude mcp add --scope user depguard -- "${command[@]}"
 }
 
 # Registers depguard with Codex by writing its config table directly, like
@@ -682,6 +708,8 @@ register_depguard_codex() {
 # context7.
 register_depguard_opencode() {
     local directory
+    local -a command
+    mapfile -t command < <(depguard_command)
     directory=$(opencode_config_dir)
     if [[ -f ${directory}/opencode.json && -f ${directory}/opencode.jsonc ]]; then
         tools_warn "OpenCode has both ${directory}/opencode.json and opencode.jsonc. Consolidate them into one global config before updating depguard: its MCP CLI writes JSON first, while JSONC takes precedence."
@@ -689,13 +717,15 @@ register_depguard_opencode() {
     fi
     mkdir -p -- "$directory" || return 1
     tools_log "Registering depguard with OpenCode"
-    (cd "$HOME" && opencode mcp add depguard --global -- npx -y "depguard-cli@${DEPGUARD_VERSION}" --mcp)
+    (cd "$HOME" && opencode mcp add depguard --global -- "${command[@]}")
 }
 
 # Pi's CLI replaces the entry and preserves the rest of mcp.json. Leave a
 # malformed config alone, as for context7.
 register_depguard_pi() {
     local status=0
+    local -a command
+    mapfile -t command < <(depguard_command)
     if [[ -e $(pi_config_dir)/mcp.json ]]; then
         pi_depguard_registered || status=$?
         if ((status != 0 && status != 1)); then
@@ -704,12 +734,13 @@ register_depguard_pi() {
         fi
     fi
     tools_log "Registering depguard with Pi"
-    (cd "$HOME" && pi mcp add depguard -- npx -y "depguard-cli@${DEPGUARD_VERSION}" --mcp)
+    (cd "$HOME" && pi mcp add depguard -- "${command[@]}")
 }
 
 # Registers the depguard MCP server, for auditing npm packages before
 # installation, with the installed agents. Its CLI is pinned and runs from
-# npx with mise's Node; --update replaces an earlier registration.
+# npx through mise's full path (see depguard_command); --update replaces an
+# earlier registration.
 install_depguard() {
     local status=0
     if ! tool_installed claude && ! tool_installed codex && ! tool_installed opencode && ! tool_installed pi; then

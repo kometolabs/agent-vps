@@ -8,7 +8,8 @@ The setup has been validated in these environments:
 
 - **Fresh Ubuntu 26.04 VM with [Headscale](https://github.com/juanfont/headscale):** installation, account boundaries, resource limits, rootless Docker, network exposure, reboots, global agent instructions including OpenCode's link, Google Chrome with agent-browser, mise, Beads hooks and OpenCode's Beads skill, Codex rules, and Context7 registration with Claude Code, Codex, and OpenCode.
 - **Disposable Ubuntu 26.04 cloud VM:** both test suites, mise's Node LTS and uv, Pi 1.12.0 through its managed installer, the `~/.local/bin/pi` link, startup through `mise exec`, and anonymous Context7 registration in Pi's global MCP configuration.
-- **Real server with Tailscale's free Personal plan and herdr's desktop and phone apps:** tailnet policy, Tailscale SSH, HTTP and HTTPS previews, `install-agent-tools`, Claude Code and Codex in herdr, and Beads hooked into both.
+- **Disposable Ubuntu 26.04.1 KVM VM:** both test suites, every tool `install-agent-tools` installs, the update from agent-v1.3.0's depguard registration with `--only depguard --update`, depguard's MCP server starting without mise's activation on PATH and without trusting a project's mise config, and Claude Code connecting to depguard and Context7 that way.
+- **Real server with Tailscale's free Personal plan and herdr's desktop and phone apps:** tailnet policy, Tailscale SSH, HTTP and HTTPS previews, `install-agent-tools`, Claude Code and Codex in herdr, Beads hooked into both, and the depguard update from agent-v1.3.0, with Claude Code, Pi and OpenCode connected to it and Codex registered.
 
 Test changes on a disposable Ubuntu 26.04 VM before a release; see [RELEASE.md](../RELEASE.md).
 

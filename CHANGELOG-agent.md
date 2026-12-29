@@ -11,6 +11,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The npm rule in `~/AGENTS.md` uses `depguard_guard`, which answers `allow`, `warn` or `block` for one package, instead of `depguard_audit` and `depguard_audit_bulk`. Lock files are checked with `depguard_audit_project`.
 - depguard is pinned to 1.27.0, from 1.26.1. `install-agent-tools --only depguard --update` moves an existing server to it.
 
+## [1.3.1] - 2026-12-29
+
+Based on secure-ubuntu-server 2.0.0.
+
+### Fixed
+
+- depguard's MCP server starts in agents launched outside an interactive shell. `install-agent-tools` registered it as a bare `npx`, which only resolves where `~/.bashrc` has put mise's Node on PATH. It now registers `~/.local/bin/mise -C ~ exec node@lts -- npx -y depguard-cli@1.26.1 --mcp` with Claude Code, Codex, OpenCode and Pi. `-C ~` keeps `mise exec` from trusting and running a project's mise config at every session start. Run `install-agent-tools --only depguard --update` on existing servers ([#7](https://github.com/kometolabs/agent-vps/issues/7)).
+
 ## [1.3.0] - 2026-12-28
 
 Based on secure-ubuntu-server 2.0.0.
@@ -81,7 +89,8 @@ Based on secure-ubuntu-server 2.0.0.
 
 - `install-agent-tools` links OpenCode's binary into `~/.local/bin`, the folder the other agent tools use, so non-interactive shells that don't source `~/.bashrc` find it too. `--list`, context7 status and updates, and repeat runs now see OpenCode.
 
-[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.3.0...HEAD
+[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.3.1...HEAD
+[1.3.1]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.3.1
 [1.3.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.3.0
 [1.2.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.2.0
 [1.1.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.1.0
