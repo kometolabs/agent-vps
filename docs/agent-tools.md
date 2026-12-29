@@ -63,7 +63,9 @@ For OpenCode, registration uses `opencode mcp add --global`. Status checks read 
 
 ## depguard
 
-[depguard](https://depguard.dev) audits npm packages for known malware and supply-chain risk. Its MCP server is registered with Claude Code, Codex, OpenCode and Pi by default, with the pinned command `npx -y depguard-cli@1.26.1 --mcp`. Pinning avoids running whatever version is newest; no API key or account is needed. To move to the version the installer pins, run `install-agent-tools --only depguard --update` (or `--update` for every tool). It needs Node.js 18 or newer, which mise provides as the default.
+[depguard](https://depguard.dev) audits npm packages for known malware and supply-chain risk. Its MCP server is registered with Claude Code, Codex, OpenCode and Pi by default, with the pinned command `~/.local/bin/mise -C ~ exec node@lts -- npx -y depguard-cli@1.26.1 --mcp` (with `~` written out as the home directory). Pinning avoids running whatever version is newest; no API key or account is needed. To move to the version the installer pins, run `install-agent-tools --only depguard --update` (or `--update` for every tool).
+
+The agents start the server with the PATH they inherited, and mise's Node is on PATH only in shells that ran mise's activation from `~/.bashrc`. Calling mise by its full path makes the server start however the agent was launched, with Node LTS. `-C ~` runs it in the home directory rather than the project, because `mise exec` trusts the config it loads and would otherwise run a project's mise hooks and env scripts at every session start.
 
 `~/AGENTS.md` tells agents to audit every npm package with `depguard_audit`, or `depguard_audit_bulk` when installing several packages, in a subagent before installing it. Registration uses `claude mcp add`, Codex's config file, `opencode mcp add --global`, and `pi mcp add` respectively. OpenCode's existing-config conflict check and Pi's malformed-config check apply to depguard as they do to context7. Status checks for Claude Code and Codex use their `mcp get` commands; OpenCode and Pi are checked offline from their persisted config files.
 
