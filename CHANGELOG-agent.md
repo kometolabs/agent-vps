@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- depguard's MCP server starts in agents launched outside an interactive shell. `install-agent-tools` registered it as a bare `npx`, which only resolves where `~/.bashrc` has put mise's Node on PATH. It now registers `~/.local/bin/mise -C ~ exec node@lts -- npx -y depguard-cli@1.26.1 --mcp` with Claude Code, Codex, OpenCode and Pi. `-C ~` keeps `mise exec` from trusting and running a project's mise config at every session start. Run `install-agent-tools --only depguard --update` on existing servers ([#7](https://github.com/kometolabs/agent-vps/issues/7)).
+
 ## [1.3.0] - 2026-12-28
 
 Based on secure-ubuntu-server 2.0.0.
