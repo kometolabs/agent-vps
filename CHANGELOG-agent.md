@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The npm rule in `~/AGENTS.md` uses `depguard_guard`, which answers `allow`, `warn` or `block` for one package, instead of `depguard_audit` and `depguard_audit_bulk`. Lock files are checked with `depguard_audit_project`, development dependencies included, and its findings map to the same answers: malware blocks the install, and other risks need the user's yes.
 - depguard is pinned to 1.27.0, from 1.26.1. `install-agent-tools --only depguard --update` moves an existing server to it.
+- `~/AGENTS.md` says that a project's own Beads workflow, in its `AGENTS.md` or `.beads/PRIME.md`, overrides the generic one of the `beads` skill, which every installer run reinstalls.
 
 ## [1.3.1] - 2026-12-29
 
