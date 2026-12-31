@@ -51,6 +51,9 @@ readonly CONTEXT7_URL="https://mcp.context7.com/mcp"
 # mise, and a pinned version avoids running whatever is newest. --update moves
 # to this.
 readonly DEPGUARD_VERSION="1.28.0"
+# Chrome's headless shell, which setup-agent-server.sh installs and a daily
+# timer keeps current. agent-browser reads its browser from its user config.
+readonly AGENT_BROWSER_CHROME="/opt/chrome-headless-shell/current/chrome-headless-shell"
 
 TOOLS_WORK_DIR=""
 TOOLS_UPDATE=0
@@ -479,9 +482,9 @@ install_mise() {
 # mise's Node LTS. --prefix puts it in ~/.local, so it stays when the default
 # Node version changes. npm blocks packages' install scripts unless allowed;
 # agent-browser's links ~/.local/bin/agent-browser straight to its native
-# binary, so it runs without Node on PATH. It drives the system Google Chrome that
-# setup-agent-server.sh installs: the Chrome `agent-browser install` downloads
-# has no AppArmor profile, so Ubuntu blocks its sandbox.
+# binary, so it runs without Node on PATH. It drives the Chrome headless shell
+# that setup-agent-server.sh installs: the Chrome `agent-browser install`
+# downloads has no AppArmor profile, so Ubuntu blocks its sandbox.
 install_agent_browser() {
     local -a npm=(npm)
     if ! command -v npm >/dev/null 2>&1; then
@@ -492,8 +495,25 @@ install_agent_browser() {
         npm=(mise exec "$MISE_NODE" -- npm)
     fi
     (cd "$HOME" && "${npm[@]}" install --global --prefix "${HOME}/.local" --allow-scripts=agent-browser agent-browser) || return 1
-    if ! command -v google-chrome-stable >/dev/null 2>&1; then
-        tools_warn "Google Chrome is not installed, so agent-browser has no browser to drive. The README shows how to install it."
+    if [[ -x $AGENT_BROWSER_CHROME ]]; then
+        use_chrome_headless_shell "${HOME}/.agent-browser/config.json" || return 1
+    elif ! command -v google-chrome-stable >/dev/null 2>&1; then
+        tools_warn "Chrome's headless shell is not installed, so agent-browser has no browser to drive. The README shows how to install it."
+    fi
+}
+
+# Points agent-browser at Chrome's headless shell in its user config $1. A
+# browser the config already names is kept.
+use_chrome_headless_shell() {
+    if ! command -v jq >/dev/null 2>&1; then
+        tools_warn "Pointing agent-browser at Chrome's headless shell needs jq, which is not installed."
+        return 1
+    fi
+    # shellcheck disable=SC2016 # expanded by jq, not here
+    if ! mkdir -p -- "$(dirname -- "$1")" \
+        || ! rewrite_json_file "$1" jq --arg browser "$AGENT_BROWSER_CHROME" '.executablePath //= $browser'; then
+        tools_warn "Could not point agent-browser at Chrome's headless shell in $1."
+        return 1
     fi
 }
 

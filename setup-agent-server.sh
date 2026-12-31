@@ -3,9 +3,9 @@
 #
 # Prepares a fresh Ubuntu server for coding agents managed by herdr: runs
 # harden.sh unchanged, then adds an unprivileged 'agent' account with resource
-# limits and rootless Docker, installs Google Chrome for agent-browser and the
-# GitHub CLI, closes the public HTTP/HTTPS openings, and joins the server to a
-# tailnet with Tailscale SSH. It also copies install-agent-tools.sh to /usr/local/bin, for
+# limits and rootless Docker, installs Chrome's headless shell for
+# agent-browser and the GitHub CLI, closes the public HTTP/HTTPS openings, and
+# joins the server to a tailnet with Tailscale SSH. It also copies install-agent-tools.sh to /usr/local/bin, for
 # the agent to install Claude Code, Codex, OpenCode, Pi and its other tools
 # later, and the files in agent-home/ to the agent's home, with ~/AGENTS.md
 # wired into Claude Code, Codex, OpenCode and Pi.
@@ -45,13 +45,9 @@ readonly CGROUP_ROOT="/sys/fs/cgroup"
 readonly SUBID_DEFAULT_START=100000
 readonly SUBID_COUNT=65536
 readonly AGENT_TOOLS_BIN="/usr/local/bin/install-agent-tools"
-readonly CHROME_KEY_URL="https://dl.google.com/linux/linux_signing_key.pub"
-readonly CHROME_REPO="https://dl.google.com/linux/chrome-stable/deb/"
-# The package replaces this file with its own on install, and the key below
-# with /usr/share/keyrings/google-chrome.gpg.
-readonly CHROME_SOURCES="/etc/apt/sources.list.d/google-chrome.sources"
-readonly CHROME_BOOTSTRAP_KEY="/etc/apt/keyrings/agent-vps-google-chrome.asc"
-readonly CHROME_BIN="/usr/bin/google-chrome-stable"
+# Installs and updates Chrome's headless shell; a daily timer runs it.
+readonly CHROME_UPDATER_BIN="/usr/local/sbin/update-chrome-headless-shell"
+readonly CHROME_BIN="/opt/chrome-headless-shell/current/chrome-headless-shell"
 readonly GH_KEYRING_URL="https://cli.github.com/packages/githubcli-archive-keyring.gpg"
 # The SHA-256 that GitHub's Linux install guide (docs/install_linux.md in
 # cli/cli) publishes for that keyring. When GitHub replaces the keyring, the
@@ -202,23 +198,18 @@ prefetch_tailscale_key() {
         || die "Tailscale's signing key download is not an OpenPGP key. Stopping before any change."
 }
 
-# Google publishes Chrome for Linux on amd64 and arm64 only.
+# Chrome for Testing publishes Chrome's headless shell for Linux on amd64 and
+# arm64 only.
 chrome_supported_arch() { [[ $1 == amd64 || $1 == arm64 ]]; }
 
-# Downloads Google's signing key for Chrome before anything changes. On other
-# architectures Chrome is skipped and agent-browser has no browser.
-prefetch_chrome_key() {
+# On other architectures the browser is skipped and agent-browser has none.
+check_chrome_arch() {
     local arch
     arch=$(dpkg --print-architecture)
     if ! chrome_supported_arch "$arch"; then
-        warn "Google Chrome is not published for ${arch}; agent-browser will have no browser."
+        warn "Chrome's headless shell is not published for ${arch}; agent-browser will have no browser."
         return 0
     fi
-    log "Downloading Google's signing key for Chrome"
-    download "$CHROME_KEY_URL" "${WORK_DIR}/google-chrome.asc" \
-        || die "Could not download Google's signing key for Chrome. Stopping before any change."
-    grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "${WORK_DIR}/google-chrome.asc" \
-        || die "Google's signing key download is not a PGP public key. Stopping before any change."
     CHROME_ARCH=$arch
 }
 
@@ -542,63 +533,50 @@ setup_rootless_docker() {
 }
 
 # ---------------------------------------------------------
-# Step 7: Google Chrome for agent-browser
+# Step 7: Chrome's headless shell for agent-browser
 # ---------------------------------------------------------
 
-render_chrome_sources() {
-    printf '%s\n' "$AGENT_MANAGED_HEADER" \
-        "# Installing google-chrome-stable replaces this file with the package's own." \
-        "Types: deb" \
-        "URIs: ${CHROME_REPO}" \
-        "Suites: stable" \
-        "Components: main" \
-        "Architectures: $1" \
-        "Signed-By: ${CHROME_BOOTSTRAP_KEY}"
-}
-
-# agent-browser drives this system Chrome. The Chrome it downloads itself has
-# no AppArmor profile, so Ubuntu blocks the user namespaces its sandbox needs;
-# Ubuntu's AppArmor covers /opt/google/chrome. The package's dependencies bring
-# the libraries a browser needs on a server without a desktop, and its install
-# script replaces the repository file and key written here with its own, which
-# keep Chrome updated through apt. Chrome is optional for the server, so a
-# failure here is a warning.
+# agent-browser drives Chrome's headless shell, which renders pages as Chrome
+# does with less memory. update-chrome-headless-shell, next to this script,
+# installs it from Chrome for Testing under /opt/chrome-headless-shell with
+# the libraries it needs. It also writes an AppArmor profile for that path,
+# because Ubuntu blocks the user namespaces the browser's sandbox needs for
+# programs without one, as it would for the Chrome `agent-browser install`
+# downloads into the agent's home. A daily timer runs it to keep the browser
+# current. The browser is optional for the server, so a failure here is a
+# warning.
 install_chrome() {
+    local src
     [[ -n $CHROME_ARCH ]] || return 0
-    log "Installing Google Chrome for agent-browser"
-    install -d -m 0755 /etc/apt/keyrings
-    write_managed_file "$CHROME_BOOTSTRAP_KEY" 0644 root:root <"${WORK_DIR}/google-chrome.asc"
-    write_managed_file "$CHROME_SOURCES" 0644 root:root < <(render_chrome_sources "$CHROME_ARCH")
-    if apt_get update && apt_get install google-chrome-stable && [[ -x $CHROME_BIN ]]; then
+    src="$(dirname -- "$HARDEN_SCRIPT")/update-chrome-headless-shell.sh"
+    if [[ ! -f $src ]]; then
+        warn "update-chrome-headless-shell.sh is not next to setup-agent-server.sh; agent-browser will have no browser."
+        return 0
+    fi
+    log "Installing Chrome's headless shell for agent-browser"
+    install -m 0755 -o root -g root "$src" "$CHROME_UPDATER_BIN"
+    if apt_get install unzip && "$CHROME_UPDATER_BIN" --install && [[ -x $CHROME_BIN ]]; then
         CHROME_STATUS="installed"
     else
-        warn "Google Chrome could not be installed; agent-browser will have no browser. The README shows how to install it later."
-    fi
-    # Once the package has written its own repository file, the bootstrap key
-    # is unused. Without the package, both go, so apt keeps working.
-    if [[ $CHROME_STATUS != installed ]] && grep -qF "$CHROME_BOOTSTRAP_KEY" "$CHROME_SOURCES" 2>/dev/null; then
-        rm -f "$CHROME_SOURCES"
-    fi
-    if ! grep -qF "$CHROME_BOOTSTRAP_KEY" "$CHROME_SOURCES" 2>/dev/null; then
-        rm -f "$CHROME_BOOTSTRAP_KEY"
+        warn "Chrome's headless shell could not be installed; agent-browser will have no browser. The README shows how to install it later."
     fi
 }
 
-# Starts Chrome headless as the agent, as agent-browser does, so a sandbox that
+# Starts the browser as the agent, as agent-browser does, so a sandbox that
 # AppArmor blocks shows up now rather than in an agent's first session.
 check_chrome_as_agent() {
     [[ $CHROME_STATUS == installed ]] || return 0
-    log "Starting Google Chrome headless as ${AGENT_USER}"
+    log "Starting Chrome's headless shell as ${AGENT_USER}"
     # shellcheck disable=SC2016 # expanded by the agent's shell
     if as_agent bash -c 'dir=$(mktemp -d) || exit 1
-        timeout 60 "$1" --headless --no-first-run --user-data-dir="$dir" --dump-dom about:blank >/dev/null 2>&1
+        timeout 60 "$1" --no-first-run --user-data-dir="$dir" --dump-dom about:blank >/dev/null 2>&1
         status=$?
         rm -rf "$dir"
         exit "$status"' _ "$CHROME_BIN"; then
-        CHROME_STATUS="installed; starts headless as ${AGENT_USER}"
+        CHROME_STATUS="installed, updated daily; starts as ${AGENT_USER}"
     else
-        warn "Google Chrome does not start headless as ${AGENT_USER}; agent-browser may fail with 'No usable sandbox!'. See the README."
-        CHROME_STATUS="installed, but did not start headless as ${AGENT_USER}"
+        warn "Chrome's headless shell does not start as ${AGENT_USER}; agent-browser may fail with 'No usable sandbox!'. See the README."
+        CHROME_STATUS="installed, updated daily, but did not start as ${AGENT_USER}"
     fi
 }
 
@@ -784,7 +762,7 @@ print_agent_summary() {
     echo "  Agent:    no sudo, no rootful Docker, home closed to others."
     echo "            Limits: MemoryMax=${AGENT_MEMORY_MAX} CPUQuota=${AGENT_CPU_QUOTA} TasksMax=${AGENT_TASKS_MAX}"
     echo "  Docker:   rootful daemon and containerd disabled; ${AGENT_USER} has rootless Docker."
-    echo "  Browser:  Google Chrome for agent-browser: ${CHROME_STATUS}."
+    echo "  Browser:  Chrome's headless shell for agent-browser: ${CHROME_STATUS}."
     echo "  GitHub:   GitHub CLI (gh): ${GH_STATUS}."
     if [[ $GH_STATUS == installed ]]; then
         echo "            Log it in as ${AGENT_USER} with a token, as the README shows."
@@ -819,7 +797,7 @@ agent_main() {
     resolve_inputs
     resolve_agent_inputs
     prefetch_tailscale_key
-    prefetch_chrome_key
+    check_chrome_arch
     prefetch_gh_key
 
     run_harden

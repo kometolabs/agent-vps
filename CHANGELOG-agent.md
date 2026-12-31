@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - depguard is pinned to 1.28.0, from 1.27.0. `install-agent-tools --only depguard --update` moves an existing server to it.
+- agent-browser drives Chrome's headless shell instead of Google Chrome. In tests a session took about 100 MiB less memory, with the same page rendering. `update-chrome-headless-shell`, which `setup-agent-server.sh` copies to `/usr/local/sbin`, installs the current Stable version from Chrome for Testing under `/opt/chrome-headless-shell`, with the libraries its `deb.deps` lists and an AppArmor profile that lets its sandbox create user namespaces. A daily systemd timer keeps it current. Chrome for Testing publishes no signatures, so the download relies on HTTPS from Google's storage. Headed mode and extensions are no longer available. `install-agent-tools` points agent-browser at the browser in `~/.agent-browser/config.json`. Existing servers can switch as `docs/operations.md` shows.
 
 ### Fixed
 

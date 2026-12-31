@@ -7,7 +7,7 @@
 | Who | What they do |
 | --- | --- |
 | **You on your laptop** | Connect with Tailscale: `ssh -p 20202 app@<server-name>`, or open a herdr terminal on the server |
-| **`app` on the server** | Download the revision, update host packages, install `/usr/local/bin/install-agent-tools`, copy `agent-home/` into `/home/agent` as `agent`, refresh notes links |
+| **`app` on the server** | Download the revision, update host packages, install `/usr/local/bin/install-agent-tools` and `/usr/local/sbin/update-chrome-headless-shell`, copy `agent-home/` into `/home/agent` as `agent`, refresh notes links |
 | **`agent` on the server** | Run `install-agent-tools`, `install-agent-tools --update`, `--list`, `hc update`, and log in to agents |
 | **`root` on the server** | Provider console recovery only |
 
@@ -30,7 +30,7 @@ hc update
 
 ## Roll out a release
 
-Run steps 1 to 4 as `app`.
+Run steps 1 to 5 as `app`.
 
 1. Download the target revision and extract it. Use `main`, a release tag such as `agent-v1.1.0`, or a commit SHA.
 
@@ -48,7 +48,15 @@ Run steps 1 to 4 as `app`.
    sudo install -m 0755 -o root -g root ~/agent-vps/install-agent-tools.sh /usr/local/bin/install-agent-tools
    ```
 
-3. Copy `agent-home/` into `agent`'s home as `agent`:
+3. Install the browser updater and run it. `--install` rewrites its AppArmor profile and daily timer, so repeating it is safe; on a server that still has Google Chrome from apt, it adds Chrome's headless shell next to it. To remove Google Chrome afterwards, see [operations](operations.md#switch-older-servers-to-chromes-headless-shell).
+
+   ```bash
+   sudo apt install unzip
+   sudo install -m 0755 -o root -g root ~/agent-vps/update-chrome-headless-shell.sh /usr/local/sbin/update-chrome-headless-shell
+   sudo update-chrome-headless-shell --install
+   ```
+
+4. Copy `agent-home/` into `agent`'s home as `agent`:
 
    ```bash
    cd ~/agent-vps/agent-home
@@ -58,7 +66,7 @@ Run steps 1 to 4 as `app`.
    done < <(find . -type f -printf '%P\n' | LC_ALL=C sort)
    ```
 
-4. Refresh the agent notes links:
+5. Refresh the agent notes links:
 
    ```bash
    sudo -u agent mkdir -p /home/agent/.codex /home/agent/.config/opencode /home/agent/.claude /home/agent/.pi/agent
@@ -68,7 +76,7 @@ Run steps 1 to 4 as `app`.
    printf '%s\n' 'Notes on this server for every agent, shared with Codex, OpenCode and Pi through their global instruction files:' '@~/AGENTS.md' | sudo -u agent tee /home/agent/.claude/CLAUDE.md >/dev/null
    ```
 
-5. As `agent`, in a herdr terminal or `ssh agent@<server-name>`, install and update tools:
+6. As `agent`, in a herdr terminal or `ssh agent@<server-name>`, install and update tools:
 
    ```bash
    install-agent-tools
@@ -78,7 +86,7 @@ Run steps 1 to 4 as `app`.
 
    Log in to any new tools. For OpenCode, run `opencode`, then `/connect`. For Pi, run `pi`, then `/login`. For Codex, run `codex login --device-auth`, start `codex`, and trust changed Beads hooks when prompted. For `gh`, follow [GitHub access](agent-tools.md#github-access).
 
-6. As `app`, clean up:
+7. As `app`, clean up:
 
    ```bash
    rm -rf ~/agent-vps ~/agent-vps.tar.gz
@@ -88,4 +96,4 @@ Verification is `install-agent-tools --list` showing no `FAILED` entries. Reboot
 
 ## Older servers and recovery
 
-For servers set up before `agent-home/`, Chrome, `gh`, OpenCode, or Pi, follow [operations](operations.md#changing-things-later). For lost access or a misbehaving agent, use [recovery](operations.md#recovery). If an update breaks something, fix forward or reinstall the previous known-good revision.
+For servers set up before `agent-home/`, Chrome's headless shell, `gh`, OpenCode, or Pi, follow [operations](operations.md#changing-things-later). For lost access or a misbehaving agent, use [recovery](operations.md#recovery). If an update breaks something, fix forward or reinstall the previous known-good revision.
