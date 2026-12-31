@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-31
+
+Based on secure-ubuntu-server 2.0.0.
+
 ### Changed
 
 - The npm rule in `~/AGENTS.md` follows the `allow`, `warn` or `block` that `depguard_audit_project` answers since depguard 1.28.0, instead of mapping its findings to those answers, and no longer passes `includeDevDependencies: true`, which 1.28.0 does by default with a lock file. Critical and high vulnerabilities in a lock file no longer need the user's yes before `npm ci`: the agent goes ahead and reports them. Suggested by @mopanc in [mopanc/depguard#145](https://github.com/mopanc/depguard/issues/145#issuecomment-8252455481). Servers still on depguard 1.27.0 need `install-agent-tools --only depguard --update` first.
@@ -111,7 +115,8 @@ Based on secure-ubuntu-server 2.0.0.
 
 - `install-agent-tools` links OpenCode's binary into `~/.local/bin`, the folder the other agent tools use, so non-interactive shells that don't source `~/.bashrc` find it too. `--list`, context7 status and updates, and repeat runs now see OpenCode.
 
-[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.5.0...HEAD
+[Unreleased]: https://github.com/kometolabs/agent-vps/compare/agent-v1.5.1...HEAD
+[1.5.1]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.5.1
 [1.5.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.5.0
 [1.4.0]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.4.0
 [1.3.1]: https://github.com/kometolabs/agent-vps/releases/tag/agent-v1.3.1
