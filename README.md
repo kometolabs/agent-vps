@@ -23,7 +23,7 @@ The setup:
 - Joins Tailscale with a tagged auth key and enables Tailscale SSH. Application ports stay private; admin SSH remains public initially.
 - Creates `agent` with memory, CPU, and process limits, and checks its access restrictions.
 - Sets up [rootless Docker](https://docs.docker.com/engine/security/rootless/) for databases and browsers; disables the rootful Docker daemon and containerd.
-- Installs Google Chrome and GitHub CLI, and copies the tools installer and shared agent instructions into place. Chrome and GitHub CLI failures produce warnings; see [installation details](docs/operations.md#setup-details) and [manual installation](docs/operations.md#changing-things-later).
+- Installs Chrome's headless shell for agent-browser, with a daily timer that keeps it current, and GitHub CLI, and copies the tools installer and shared agent instructions into place. Browser and GitHub CLI failures produce warnings; see [installation details](docs/operations.md#setup-details) and [manual installation](docs/operations.md#changing-things-later).
 
 All agents share `agent`'s files and credentials. Read [Security model and limits](#security-model-and-limits) before giving them access to repositories or services.
 
@@ -83,7 +83,7 @@ REV=agent-v1.4.0  # better: a commit SHA you have reviewed
 curl -fsSL -o agent-vps.tar.gz "https://github.com/kometolabs/agent-vps/archive/${REV}.tar.gz"
 mkdir agent-vps && tar -xzf agent-vps.tar.gz -C agent-vps --strip-components=1
 cd agent-vps
-less setup-agent-server.sh harden.sh
+less setup-agent-server.sh harden.sh update-chrome-headless-shell.sh
 ```
 
 ### 3. Optionally set environment variables
@@ -177,7 +177,7 @@ Tools come from vendor installers or packages and live in `agent`'s home. Existi
 | [Beads](https://github.com/gastownhall/beads) | Issue tracking, with agent skills and Claude Code/Codex hooks |
 | herdr-core (`hc`) | Connect the server to herdr's apps |
 | [mise](https://mise.jdx.dev) | Per-project runtimes; Node LTS and [uv](https://docs.astral.sh/uv/) are installed as defaults |
-| [agent-browser](https://agent-browser.dev) | Browser automation using the system Chrome |
+| [agent-browser](https://agent-browser.dev) | Browser automation using Chrome's headless shell |
 | [Context7](https://context7.com) | Current library docs via MCP, registered with all four agents |
 | [depguard](https://depguard.dev) | npm package audits via MCP, registered with all four agents |
 
@@ -254,7 +254,7 @@ To reopen public SSH, log in as root on the provider's console and run `ufw allo
 
 See [rolling out updates](docs/updates.md) for the full release runbook and who does what. In short:
 
-As `app`, update system packages with `sudo apt update && sudo apt upgrade`. Ubuntu security updates follow the existing unattended-upgrades policy; third-party repositories require these manual updates. Keep Chrome current because agents open untrusted pages.
+As `app`, update system packages with `sudo apt update && sudo apt upgrade`. Ubuntu security updates follow the existing unattended-upgrades policy; third-party repositories require these manual updates. Chrome's headless shell, which opens the untrusted pages agents visit, updates itself daily; `sudo update-chrome-headless-shell` updates it now.
 
 As `agent`, run `install-agent-tools --update` for its tools; agents also update themselves, and herdr-core has `hc update`. Setup runs once and does not manage subsequent server changes.
 

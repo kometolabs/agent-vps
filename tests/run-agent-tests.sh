@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Regression checks for setup-agent-server.sh and install-agent-tools.sh. Runs
+# Regression checks for setup-agent-server.sh, install-agent-tools.sh and
+# update-chrome-headless-shell.sh. Runs
 # as a regular user, needs no network and changes nothing outside a temporary
 # directory. The checks for harden.sh itself live in tests/run-tests.sh.
 #
@@ -13,6 +14,7 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SCRIPT="${ROOT_DIR}/setup-agent-server.sh"
 HARDEN="${ROOT_DIR}/harden.sh"
 TOOLS="${ROOT_DIR}/install-agent-tools.sh"
+UPDATER="${ROOT_DIR}/update-chrome-headless-shell.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -64,13 +66,15 @@ fi
 echo "# Static checks"
 check "setup-agent-server.sh parses" bash -n "$SCRIPT"
 check "install-agent-tools.sh parses" bash -n "$TOOLS"
+check "update-chrome-headless-shell.sh parses" bash -n "$UPDATER"
 if command -v shellcheck >/dev/null 2>&1; then
-    check "shellcheck passes" shellcheck -x "$SCRIPT" "$TOOLS" "${BASH_SOURCE[0]}"
+    check "shellcheck passes" shellcheck -x "$SCRIPT" "$TOOLS" "$UPDATER" "${BASH_SOURCE[0]}"
 else
     echo "skip shellcheck is not installed"
 fi
 check_eq "setup-agent-server.sh ends with the main guard" "fi" "$(tail -n 1 "$SCRIPT")"
 check_eq "install-agent-tools.sh ends with the main guard" "fi" "$(tail -n 1 "$TOOLS")"
+check_eq "update-chrome-headless-shell.sh ends with the main guard" "fi" "$(tail -n 1 "$UPDATER")"
 
 # Function names defined by a script when sourced on its own.
 list_functions() {
@@ -81,10 +85,14 @@ check_eq "no function shares a name with harden.sh, which is loaded on top" "" "
 # These tests load all three scripts into one shell, next to their own helpers.
 test_helpers=$(printf '%s\n' pass fail check check_not check_eq list_functions has_function resolves_harden_inputs \
     calls_in_order fake_download installer_env in_fake_home is_known_tool summary_with gh_key_ready \
-    rules_decision tools_work_dir_env | sort)
+    rules_decision tools_work_dir_env versions_json | sort)
 clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
     <(printf '%s\n' "$test_helpers")) <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") | paste -sd' ' -)
 check_eq "install-agent-tools.sh shares no function name with the other scripts or these tests" "" "$clashes"
+clashes=$(comm -12 <(sort -u <(list_functions HARDEN_SOURCE_ONLY "$HARDEN") <(list_functions AGENT_SOURCE_ONLY "$SCRIPT") \
+    <(list_functions AGENT_TOOLS_SOURCE_ONLY "$TOOLS") <(printf '%s\n' "$test_helpers")) \
+    <(list_functions CHS_SOURCE_ONLY "$UPDATER") | paste -sd' ' -)
+check_eq "update-chrome-headless-shell.sh shares no function name with the other scripts or these tests" "" "$clashes"
 
 echo "# Truncated download"
 main_reached='Run this script as root|harden.sh not found next to'
@@ -114,6 +122,22 @@ done
 check_eq "no truncated copy of install-agent-tools.sh runs main" 0 "$reached_main"
 check "the complete install-agent-tools.sh runs main" \
     bash -c "bash '${TOOLS}' --help 2>&1 | grep -Eq '${tools_reached}'"
+updater_reached='Usage: update-chrome-headless-shell'
+total=$(wc -l <"$UPDATER")
+reached_main=0
+for ((n = 1; n < total; n++)); do
+    if head -n "$n" "$UPDATER" | (cd "$TMP" && bash -s -- --help 2>&1) | grep -q "$updater_reached"; then
+        reached_main=$n
+        break
+    fi
+done
+check_eq "no truncated copy of update-chrome-headless-shell.sh runs main" 0 "$reached_main"
+check "the complete update-chrome-headless-shell.sh runs main" \
+    bash -c "bash '${UPDATER}' --help 2>&1 | grep -q '${updater_reached}'"
+check "update-chrome-headless-shell.sh refuses to run as a regular user" \
+    bash -c "bash '${UPDATER}' 2>&1 | grep -q 'Run this as root'"
+check_eq "update-chrome-headless-shell.sh rejects unknown options" 2 \
+    "$(bash "$UPDATER" --unknown >/dev/null 2>&1; echo $?)"
 
 # shellcheck source-path=SCRIPTDIR source=../setup-agent-server.sh
 AGENT_SOURCE_ONLY=1 source "$SCRIPT"
@@ -311,18 +335,87 @@ mkdir -p "$FAKE_HOME"
 check "does nothing without ${AGENT_NOTES}" in_fake_home link_agent_notes
 check_eq "wires nothing without ${AGENT_NOTES}" "" "$(ls -A "$FAKE_HOME")"
 
-echo "# Google Chrome"
-check "Chrome is published for amd64" chrome_supported_arch amd64
-check "Chrome is published for arm64" chrome_supported_arch arm64
-check_not "Chrome is not published for armhf" chrome_supported_arch armhf
-rendered=$(render_chrome_sources amd64)
-check "points apt at Google's Chrome repository" grep -qx "URIs: ${CHROME_REPO}" <<<"$rendered"
-check "limits the repository to the server's architecture" grep -qx 'Architectures: amd64' <<<"$rendered"
-check "signs it with the downloaded key only" grep -qx "Signed-By: ${CHROME_BOOTSTRAP_KEY}" <<<"$rendered"
-check_eq "uses the file the package replaces with its own" /etc/apt/sources.list.d/google-chrome.sources "$CHROME_SOURCES"
-check "downloads Chrome's key before anything changes" calls_in_order agent_main prefetch_chrome_key run_harden
-check "installs Chrome after rootless Docker" calls_in_order agent_main setup_rootless_docker install_chrome
-check "starts Chrome as the agent after installing it" calls_in_order agent_main install_chrome check_chrome_as_agent
+echo "# Chrome's headless shell"
+check "Chrome's headless shell is published for amd64" chrome_supported_arch amd64
+check "Chrome's headless shell is published for arm64" chrome_supported_arch arm64
+check_not "Chrome's headless shell is not published for armhf" chrome_supported_arch armhf
+check "checks the architecture before anything changes" calls_in_order agent_main check_chrome_arch run_harden
+check "installs the browser after rootless Docker" calls_in_order agent_main setup_rootless_docker install_chrome
+check "starts the browser as the agent after installing it" calls_in_order agent_main install_chrome check_chrome_as_agent
+check "update-chrome-headless-shell.sh sits next to setup-agent-server.sh" test -f "$UPDATER"
+
+# shellcheck source-path=SCRIPTDIR source=../update-chrome-headless-shell.sh
+CHS_SOURCE_ONLY=1 source "$UPDATER"
+check_eq "setup installs the updater where its timer runs it" "$CHS_SELF" "$CHROME_UPDATER_BIN"
+check_eq "setup starts the browser the updater installs" "$CHS_BIN" "$CHROME_BIN"
+check_eq "uses Chrome for Testing's platform for amd64" linux64 "$(chs_platform amd64)"
+check_eq "uses Chrome for Testing's platform for arm64" linux-arm64 "$(chs_platform arm64)"
+check_not "has no platform for armhf" chs_platform armhf
+# Chrome for Testing's version list with the given Stable version and
+# headless shell URL for linux64.
+versions_json() {
+    jq -cn --arg version "$1" --arg url "$2" '{channels: {Stable: {version: $version, downloads: {
+        "chrome-headless-shell": [{platform: "linux64", url: $url},
+            {platform: "linux-arm64", url: "https://storage.googleapis.com/chrome-for-testing-public/\($version)/linux-arm64/chrome-headless-shell-linux-arm64.zip"}]}}}}'
+}
+cft_url="https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip"
+check_eq "downloads from Chrome for Testing's address for the version" "$cft_url" "$(chs_download_url 159.0.8154.112 linux64)"
+check_eq "reads the Stable version" 159.0.8154.112 "$(chs_stable_version linux64 < <(versions_json 159.0.8154.112 "$cft_url"))"
+check_eq "reads the Stable version for arm64" 159.0.8154.112 \
+    "$(chs_stable_version linux-arm64 < <(versions_json 159.0.8154.112 "$cft_url"))"
+check_not "rejects a download from another address" \
+    chs_stable_version linux64 < <(versions_json 159.0.8154.112 "https://example.com/chrome-headless-shell-linux64.zip")
+check_not "rejects a download of another version" \
+    chs_stable_version linux64 < <(versions_json 159.0.8154.112 "${cft_url/159.0.8154.112/158.0.1.1}")
+check_not "rejects a list without the platform" chs_stable_version mac-arm64 < <(versions_json 159.0.8154.112 "$cft_url")
+check_not "rejects a malformed version" chs_stable_version linux64 < <(versions_json '159.0.8154.112/../x' "$cft_url")
+check_not "rejects a list that is not JSON" chs_stable_version linux64 <<<'<html>'
+printf '%s\n' ca-certificates 'libasound2 (>= 1.0.17)' 'libcurl3-gnutls | libcurl3-nss | libcurl4 | libcurl3' \
+    'libnspr4 (>= 2:4.9-2~)' 'libexpat1 (>= 2.1~beta3)' '' 'libgtk-3-0 (>= 3.9.10) | libgtk-4-1' >"${TMP}/deb.deps"
+check_eq "joins deb.deps into one line for apt-get satisfy" \
+    'ca-certificates, libasound2 (>= 1.0.17), libcurl3-gnutls | libcurl3-nss | libcurl4 | libcurl3, libnspr4 (>= 2:4.9-2~), libexpat1 (>= 2.1~beta3), libgtk-3-0 (>= 3.9.10) | libgtk-4-1' \
+    "$(chs_deps_line "${TMP}/deb.deps")"
+# shellcheck disable=SC2016 # must reach the check unexpanded
+for line in 'libc6; touch /tmp/x' 'libc6, libevil' '-o APT::Get::x=y' 'libc6 $(id)' 'libc6 (>= 2.25' 'libc6 |' 'libc6 (~ 2.25)'; do
+    printf '%s\n' ca-certificates "$line" >"${TMP}/bad.deps"
+    check_not "rejects the deb.deps line $(printf '%q' "$line")" chs_deps_line "${TMP}/bad.deps"
+done
+: >"${TMP}/empty.deps"
+check_not "rejects an empty deb.deps" chs_deps_line "${TMP}/empty.deps"
+rendered=$(chs_render_apparmor)
+check "lets the browser's sandbox create user namespaces" grep -qx '  userns,' <<<"$rendered"
+check "attaches the profile to the browser in every version folder" grep -qxF \
+    "profile agent-vps-chrome-headless-shell ${CHS_ROOT}/*/chrome-headless-shell flags=(unconfined) {" <<<"$rendered"
+check "marks the profile as the updater's" grep -qxF "$CHS_MANAGED_HEADER" <<<"$rendered"
+check_eq "the service runs the installed updater" "ExecStart=${CHS_SELF}" "$(chs_render_service | grep '^ExecStart=')"
+check "the timer runs daily" grep -qx 'OnCalendar=daily' <<<"$(chs_render_timer)"
+check "the timer catches up on runs missed while the server was off" grep -qx 'Persistent=true' <<<"$(chs_render_timer)"
+check "the updater checks the download before switching to it" calls_in_order chs_update chs_check_browser chs_switch
+check "the updater switches before removing old versions" calls_in_order chs_update chs_switch chs_prune
+chs_root="${TMP}/chs"
+mkdir -p "$chs_root"/{1.0.0.1,1.0.0.2,1.0.0.3,.update.abc,notes}
+for version in 1.0.0.1 1.0.0.2 1.0.0.3; do
+    printf '#!/bin/sh\n' >"${chs_root}/${version}/chrome-headless-shell"
+    chmod +x "${chs_root}/${version}/chrome-headless-shell"
+done
+check_not "finds no installed version without the current link" chs_installed_version "$chs_root"
+chs_switch "$chs_root" 1.0.0.2
+check_eq "points the current link at a version" 1.0.0.2 "$(chs_installed_version "$chs_root")"
+chs_switch "$chs_root" 1.0.0.3
+check_eq "moves the current link to a new version" 1.0.0.3 "$(chs_installed_version "$chs_root")"
+check_not "leaves no temporary link behind" test -L "${chs_root}/.current.new"
+chs_prune "$chs_root" 1.0.0.3 1.0.0.2
+check "keeps the current version" test -x "${chs_root}/1.0.0.3/chrome-headless-shell"
+check "keeps the version before it" test -d "${chs_root}/1.0.0.2"
+check_not "removes older versions" test -e "${chs_root}/1.0.0.1"
+check "keeps the current link" test -L "${chs_root}/current"
+check "keeps folders that are not versions" test -d "${chs_root}/notes"
+check "leaves work folders to their own cleanup" test -d "${chs_root}/.update.abc"
+chs_remove_stale_work "$chs_root"
+check_not "removes work folders of interrupted runs" test -e "${chs_root}/.update.abc"
+check "keeps versions when removing work folders" test -d "${chs_root}/1.0.0.3"
+ln -sfn 9.9.9.9 "${chs_root}/current"
+check_not "finds no installed version when its folder is missing" chs_installed_version "$chs_root"
 
 echo "# GitHub CLI"
 check_eq "writes the repository line from GitHub's install guide" \
@@ -606,6 +699,25 @@ check "keeps what ~/.bashrc had" grep -qx '# existing settings' "${TMP}/mise_hom
 check "activates the mise in ~/.local/bin" grep -q 'local/bin/mise activate bash' <<<"$MISE_ACTIVATION"
 check "lets agent-browser's install script link its native binary" grep -q -- '--allow-scripts=agent-browser agent-browser' <<<"$(declare -f install_agent_browser)"
 check_eq "makes Node LTS and uv the global defaults" "node@lts uv@latest" "${MISE_DEFAULTS[*]}"
+
+echo "# agent-browser"
+check_eq "points agent-browser at the browser the updater installs" "$CHS_BIN" "$AGENT_BROWSER_CHROME"
+# shellcheck disable=SC2016 # matches the function's source text
+check "writes the browser to agent-browser's user config" grep -q 'use_chrome_headless_shell "${HOME}/.agent-browser/config.json"' \
+    <<<"$(declare -f install_agent_browser)"
+ab_config="${TMP}/ab_home/.agent-browser/config.json"
+check "creates agent-browser's user config" use_chrome_headless_shell "$ab_config"
+check_eq "names Chrome's headless shell in it" "$AGENT_BROWSER_CHROME" "$(jq -r .executablePath "$ab_config")"
+printf '{"headed": false}\n' >"$ab_config"
+use_chrome_headless_shell "$ab_config"
+check_eq "adds the browser to an existing config" "$AGENT_BROWSER_CHROME" "$(jq -r .executablePath "$ab_config")"
+check_eq "keeps the config's other settings" false "$(jq -r .headed "$ab_config")"
+printf '{"executablePath": "/usr/bin/chromium"}\n' >"$ab_config"
+use_chrome_headless_shell "$ab_config"
+check_eq "keeps a browser the config already names" /usr/bin/chromium "$(jq -r .executablePath "$ab_config")"
+printf 'not json\n' >"$ab_config"
+check_not "fails on a config that is not JSON" use_chrome_headless_shell "$ab_config" 2>/dev/null
+check "leaves a config that is not JSON as it was" grep -qx 'not json' "$ab_config"
 
 echo "# context7"
 for key in ctx7sk-0123456789abcdef abc_DEF.123-xyz; do

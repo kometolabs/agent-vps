@@ -18,7 +18,7 @@ Test changes on a disposable Ubuntu 26.04 VM before a release; see [RELEASE.md](
 - **Hostname:** the setup chooses `agent-vps` or `TS_HOSTNAME` before Tailscale starts, and configures cloud-init to preserve it. Provider defaults can reveal the plan, RAM, or data center. HTTPS certificates publish the server's name in Certificate Transparency logs.
 - **Tailscale tag:** a server that joins without a tag is logged out and setup stops. An untagged server could match Tailscale's default SSH rule, which allows its owner to log in as any user, including root.
 - **Resource limits:** the setup checks the kernel's cgroup files to verify the configured memory, CPU, and process limits. It delegates cgroup controllers for rootless Docker and disables the rootful Docker daemon and containerd.
-- **Chrome:** Google's package installs Chrome at the path covered by Ubuntu's AppArmor profiles, allowing its sandbox to create user namespaces. Chrome downloaded by agent-browser lacks that profile. The setup checks headless startup as `agent`; unsupported architectures (other than amd64 and arm64) and installation failures produce a warning.
+- **Browser:** agent-browser drives Chrome's headless shell, the build of Chrome that Playwright uses for headless pages. In tests it rendered pages as Google Chrome does with about 100 MiB less memory per session, and it has no headed mode or extensions. `update-chrome-headless-shell` installs the current Stable version from [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) under `/opt/chrome-headless-shell` and the libraries listed in its `deb.deps` with `apt-get satisfy`, and a daily systemd timer runs it again. Chrome for Testing publishes no signatures or checksums, so downloads rely on HTTPS from Google's storage, and only the URL that the version and platform give is accepted. An AppArmor profile for that path lets the browser's sandbox create user namespaces, as Ubuntu's own profile does for Google Chrome; a Chrome downloaded by agent-browser lacks one. Each version keeps its own folder, and the `current` link moves once the new version starts as `nobody`; the version before it stays. The setup checks startup as `agent`; unsupported architectures (other than amd64 and arm64) and installation failures produce a warning.
 - **GitHub CLI:** the setup checks the repository signing key against GitHub's published SHA-256 before installing `gh`. A key mismatch or installation failure produces a warning.
 - **Account checks:** before copying the installer and agent instructions, the setup verifies that `agent` cannot use sudo, write the rootful Docker socket, enter `app`'s home or backups, read sudoers, or change Tailscale settings.
 
@@ -51,7 +51,8 @@ Docker works in both environments.
   ```
 
   Then revoke the tokens it held (see [Credentials](../README.md#credentials)). `sudo loginctl enable-linger agent` lets it run again.
-- **agent-browser fails with `No usable sandbox!`:** it is using a Chrome other than the system one, usually one an agent downloaded with `agent-browser install`. Point it at the system Chrome, for example in `agent`'s `~/.bashrc`: `export AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable`. If Chrome is missing, install it as shown under [Install Chrome on older servers](#install-chrome-on-older-servers).
+- **agent-browser fails with `No usable sandbox!`:** it is using a browser other than Chrome's headless shell, usually one an agent downloaded with `agent-browser install`, or one that `AGENT_BROWSER_EXECUTABLE_PATH` or `--executable-path` names. `executablePath` in `agent`'s `~/.agent-browser/config.json` should be `/opt/chrome-headless-shell/current/chrome-headless-shell`; `install-agent-tools --only agent-browser --update` sets it when it is missing. If the browser is missing, install it as shown under [Switch older servers to Chrome's headless shell](#switch-older-servers-to-chromes-headless-shell).
+- **Chrome's headless shell does not update:** run `sudo update-chrome-headless-shell` as `app` to see the error, and `systemctl list-timers update-chrome-headless-shell.timer` for the next run. `sudo update-chrome-headless-shell --force` reinstalls the current version and its libraries.
 - **Different resource limits:** edit `/etc/systemd/system/user-$(id -u agent).slice.d/50-agent-limits.conf`, then `sudo systemctl daemon-reload`.
 - **The rootful Docker daemon:** `sudo systemctl enable --now containerd.service docker.socket docker.service`. `app` is in the docker group, so that daemon gives `app` root, as upstream; `agent` stays outside it.
 - **A failed run:** the script runs once; start again on a fresh server.
@@ -65,7 +66,10 @@ Files the setup writes, besides those from `harden.sh`:
 - `/etc/systemd/system/user-<uid>.slice.d/50-agent-limits.conf`: `agent`'s resource limits.
 - `/etc/systemd/system/user@<uid>.service.d/50-agent-delegate.conf`: cgroup controllers for rootless Docker.
 - `/etc/apt/sources.list.d/tailscale.list` and `/usr/share/keyrings/tailscale-archive-keyring.gpg`: Tailscale's package repository.
-- `/etc/apt/sources.list.d/google-chrome.sources` and `/usr/share/keyrings/google-chrome.gpg`: Google's Chrome repository. The script writes the first to install Chrome, and Chrome's package replaces it with its own and adds the key.
+- `/usr/local/sbin/update-chrome-headless-shell`: a copy of `update-chrome-headless-shell.sh`, which installs and updates Chrome's headless shell in `/opt/chrome-headless-shell`. Replace it with a newer revision's copy as `app`: `sudo install -m 0755 update-chrome-headless-shell.sh /usr/local/sbin/update-chrome-headless-shell`.
+- `/etc/apparmor.d/agent-vps-chrome-headless-shell`: lets the browser's sandbox create user namespaces.
+- `/etc/systemd/system/update-chrome-headless-shell.service` and `.timer`: run the updater daily.
+- `/home/agent/.agent-browser/config.json`: written by `install-agent-tools`, it points agent-browser at the browser.
 - `/etc/apt/sources.list.d/github-cli.list` and `/etc/apt/keyrings/githubcli-archive-keyring.gpg`: the GitHub CLI's package repository, at the paths GitHub's install guide uses.
 - `/etc/hostname` and the `127.0.1.1` line in `/etc/hosts`: the server's name.
 - `/etc/cloud/cloud.cfg.d/99-agent-vps-hostname.cfg`: keeps cloud-init from restoring the provider's name.
@@ -87,13 +91,23 @@ echo '@~/AGENTS.md' | sudo -u agent tee -a /home/agent/.claude/CLAUDE.md >/dev/n
 
 If `/home/agent/.codex/AGENTS.md`, `/home/agent/.config/opencode/AGENTS.md` or `/home/agent/.pi/agent/AGENTS.md` already exists, the link fails: move its lines to the end of `/home/agent/AGENTS.md`, delete it and run the `ln` line again.
 
-### Install Chrome on older servers
+### Switch older servers to Chrome's headless shell
 
-On a server set up before the script installed Chrome, install it as `app`. Its package adds Google's repository, so `apt upgrade` keeps it current:
+On a server set up before the script installed Chrome's headless shell, install it as `app` from a [reviewed download](../README.md#2-download-a-revision-you-have-reviewed). `--install` writes the AppArmor profile and the daily timer, then installs the browser:
 
 ```bash
-curl -fsSLo /tmp/google-chrome.deb "https://dl.google.com/linux/direct/google-chrome-stable_current_$(dpkg --print-architecture).deb"
-sudo apt install /tmp/google-chrome.deb && rm /tmp/google-chrome.deb
+sudo apt install unzip
+sudo install -m 0755 -o root -g root update-chrome-headless-shell.sh /usr/local/sbin/update-chrome-headless-shell
+sudo update-chrome-headless-shell --install
+```
+
+Then, as `agent`, point agent-browser at it: `install-agent-tools --only agent-browser --update`, after updating `/usr/local/bin/install-agent-tools`. If `~/.bashrc` sets `AGENT_BROWSER_EXECUTABLE_PATH`, remove that line, since it overrides the config.
+
+Google Chrome from apt is no longer used. To remove it and its repository, as `app`:
+
+```bash
+sudo apt purge google-chrome-stable
+sudo rm -f /etc/apt/sources.list.d/google-chrome.sources /etc/apt/sources.list.d/google-chrome.list /usr/share/keyrings/google-chrome.gpg
 ```
 
 ### Install GitHub CLI on older servers

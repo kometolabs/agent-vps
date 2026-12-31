@@ -88,4 +88,4 @@ Verification is `install-agent-tools --list` showing no `FAILED` entries. Reboot
 
 ## Older servers and recovery
 
-For servers set up before `agent-home/`, Chrome, `gh`, OpenCode, or Pi, follow [operations](operations.md#changing-things-later). For lost access or a misbehaving agent, use [recovery](operations.md#recovery). If an update breaks something, fix forward or reinstall the previous known-good revision.
+For servers set up before `agent-home/`, Chrome's headless shell, `gh`, OpenCode, or Pi, follow [operations](operations.md#changing-things-later). For lost access or a misbehaving agent, use [recovery](operations.md#recovery). If an update breaks something, fix forward or reinstall the previous known-good revision.

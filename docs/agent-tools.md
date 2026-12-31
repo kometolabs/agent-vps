@@ -49,7 +49,7 @@ Without those features, the installer reports Beads as FAILED instead of leaving
 
 ## agent-browser
 
-[agent-browser](https://agent-browser.dev) lets agents open, click through and screenshot pages. It is installed with mise's Node into `~/.local`, as its native binary, so it runs without Node on PATH. It drives the system Google Chrome from the setup script; `agent-browser install` would download a Chrome that can't start its sandbox here.
+[agent-browser](https://agent-browser.dev) lets agents open, click through and screenshot pages. It is installed with mise's Node into `~/.local`, as its native binary, so it runs without Node on PATH. It drives Chrome's headless shell, which the setup script installs in `/opt/chrome-headless-shell` and a daily timer keeps current. `install-agent-tools` names it as `executablePath` in `~/.agent-browser/config.json`, unless that file already names a browser. `agent-browser install` would download a Chrome that can't start its sandbox here.
 
 ## Context7
 
