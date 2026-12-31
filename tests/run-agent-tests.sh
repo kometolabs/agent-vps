@@ -847,12 +847,12 @@ unset PI_TEST_LOG PI_TEST_ARGS PI_TEST_CWD
 echo "# depguard"
 # Prints the depguard command registered for the home directory $1.
 expected_depguard() {
-    printf '%s/.local/bin/mise -C %s exec node@lts -- npx -y depguard-cli@1.27.0 --mcp' "$1" "$1"
+    printf '%s/.local/bin/mise -C %s exec node@lts -- npx -y depguard-cli@1.28.0 --mcp' "$1" "$1"
 }
 dep_home="${TMP}/depguard_home"
 mkdir -p "$dep_home"
 dep_command=$(expected_depguard "$dep_home")
-check_eq "finds the pinned depguard version" 1.27.0 "$DEPGUARD_VERSION"
+check_eq "finds the pinned depguard version" 1.28.0 "$DEPGUARD_VERSION"
 check_eq "runs depguard's npx through mise's full path, in the home directory, with Node LTS" \
     "$dep_command" "$(HOME=$dep_home depguard_command | paste -sd' ' -)"
 check_eq "uses the mise that ~/.bashrc activates" "${dep_home}/.local/bin/mise" \
@@ -862,7 +862,7 @@ check "renders Codex's depguard table" grep -qx '\[mcp_servers.depguard\]' <<<"$
 check "runs Codex's depguard from mise's full path, not from PATH" \
     grep -qxF "command = \"${dep_home}/.local/bin/mise\"" <<<"$(HOME=$dep_home render_codex_depguard)"
 check "pins depguard and Node LTS in Codex's command args" \
-    grep -qxF "args = [\"-C\", \"${dep_home}\", \"exec\", \"node@lts\", \"--\", \"npx\", \"-y\", \"depguard-cli@1.27.0\", \"--mcp\"]" \
+    grep -qxF "args = [\"-C\", \"${dep_home}\", \"exec\", \"node@lts\", \"--\", \"npx\", \"-y\", \"depguard-cli@1.28.0\", \"--mcp\"]" \
     <<<"$(HOME=$dep_home render_codex_depguard)"
 
 rm -f "${stubs}/registered-claude" "${stubs}/registered-codex"

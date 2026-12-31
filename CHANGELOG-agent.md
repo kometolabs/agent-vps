@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- depguard is pinned to 1.28.0, from 1.27.0. `install-agent-tools --only depguard --update` moves an existing server to it.
+
 ## [1.4.0] - 2026-12-30
 
 Based on secure-ubuntu-server 2.0.0.
