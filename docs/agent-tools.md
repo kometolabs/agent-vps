@@ -22,8 +22,10 @@ The setup copies [agent-home/](../agent-home/) into `agent`'s home. Its [AGENTS.
 | --- | --- | --- |
 | Claude Code | `~/.claude/skills/beads` | `~/.claude/settings.json` |
 | Codex | `~/.agents/skills/beads` | `~/.codex/hooks.json` |
-| OpenCode | `~/.config/opencode/skills/beads` | None; OpenCode loads the skill when needed |
-| Pi | `~/.pi/agent/skills/beads` | None; Pi loads the skill when needed |
+| OpenCode | `~/.agents/skills/beads` | None; OpenCode loads the skill when needed |
+| Pi | `~/.agents/skills/beads` | None; Pi loads the skill when needed |
+
+Codex, OpenCode and Pi share the copy in `~/.agents/skills`, which all three read. A second copy in OpenCode's or Pi's own skills folder would collide with it, so the installer removes the ones earlier runs put in `~/.config/opencode/skills/beads` and `~/.pi/agent/skills/beads`.
 
 Claude Code and Codex hooks load `bd prime` at session start and after compaction in projects that use Beads. Every installer run refreshes the hooks and skills without adding Beads' workflow to the agents' instruction files. It runs `bd setup` in a scratch home instead of using `bd setup --global`, which would write that workflow into the instruction files.
 

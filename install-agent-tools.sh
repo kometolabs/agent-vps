@@ -995,14 +995,23 @@ hook_beads_into() {
     install_beads_skill "$skills" "$scratch"
 }
 
+# Earlier runs gave OpenCode and Pi their own copies of the Beads skill, in
+# their skills folders. Both also read ~/.agents/skills, where Codex's copy is,
+# so Pi warned of a name collision. Removes those copies, which only this
+# script wrote.
+remove_old_beads_skills() {
+    rm -rf -- "$(opencode_config_dir)/skills/beads" "$(pi_config_dir)/skills/beads"
+}
+
 # Hooks Beads into Claude Code and Codex when installed, the same way for
 # each, so they work alike, and installs bd's Beads skill for OpenCode and Pi.
 # Claude Code and Codex get bd's hooks, which load Beads' workflow (`bd prime`)
 # at session start and after compaction in projects that use Beads, and their
 # own names in bd (BEADS_ACTOR: claude or codex). OpenCode and Pi have no bd
-# hooks, so they get the Beads skill in their global skills folders. Their
-# instruction files are left alone; ~/AGENTS.md, which all four read, says that
-# Beads is there.
+# hooks, so they only get the Beads skill. Codex, OpenCode and Pi all read
+# skills from ~/.agents/skills, so they share one copy there; Claude Code
+# doesn't read it and gets its own in ~/.claude/skills. Their instruction files
+# are left alone; ~/AGENTS.md, which all four read, says that Beads is there.
 # bd's usage metrics are turned off. Adding bd's hooks needs jq, which
 # harden.sh installs.
 hook_beads() {
@@ -1024,18 +1033,15 @@ hook_beads() {
     fi
     if tool_installed codex; then
         tools_log "Hooking Beads into Codex"
-        hook_beads_into "$(codex_dir)/hooks.json" "${scratch}/.codex/hooks.json" \
-            "${HOME}/.agents/skills" "$scratch" || status=1
+        { mkdir -p -- "$(codex_dir)" \
+            && add_beads_hooks "$(codex_dir)/hooks.json" "${scratch}/.codex/hooks.json"; } || status=1
         set_codex_beads_actor || status=1
     fi
-    if tool_installed opencode; then
-        tools_log "Installing Beads skill for OpenCode"
-        install_beads_skill "$(opencode_config_dir)/skills" "$scratch" || status=1
+    if tool_installed codex || tool_installed opencode || tool_installed pi; then
+        tools_log "Installing Beads skill in ~/.agents/skills for Codex, OpenCode and Pi"
+        install_beads_skill "${HOME}/.agents/skills" "$scratch" || status=1
     fi
-    if tool_installed pi; then
-        tools_log "Installing Beads skill for Pi"
-        install_beads_skill "$(pi_config_dir)/skills" "$scratch" || status=1
-    fi
+    remove_old_beads_skills || status=1
     return "$status"
 }
 

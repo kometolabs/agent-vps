@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - depguard is pinned to 1.28.0, from 1.27.0. `install-agent-tools --only depguard --update` moves an existing server to it.
 
+### Fixed
+
+- Pi no longer warns of a `"beads"` skill collision at startup. `install-agent-tools` gave Pi its own copy of the Beads skill in `~/.pi/agent/skills`, but Pi also reads `~/.agents/skills`, where Codex's copy is. Codex, OpenCode and Pi now share the one in `~/.agents/skills`, and the installer removes the copies it put in `~/.pi/agent/skills/beads` and `~/.config/opencode/skills/beads`. Run `install-agent-tools --only beads` on existing servers.
+
 ## [1.4.0] - 2026-12-30
 
 Based on secure-ubuntu-server 2.0.0.

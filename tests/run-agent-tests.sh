@@ -1125,6 +1125,13 @@ EOF
     printf '@~/AGENTS.md\n' >"${beads_home}/.claude/CLAUDE.md"
     printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"other-tool hook"}]}]}}' \
         >"${beads_home}/.claude/settings.json"
+    # Copies of the Beads skill that earlier runs gave OpenCode and Pi, next to
+    # a skill of the user's.
+    for skills in "${beads_home}/.config/opencode/skills" "${beads_home}/.pi/agent/skills"; do
+        mkdir -p "${skills}/beads" "${skills}/mine"
+        printf 'old skill\n' >"${skills}/beads/SKILL.md"
+        printf 'mine\n' >"${skills}/mine/SKILL.md"
+    done
     export BD_LOG="${TMP}/bd.log"
     beads_status=""
     for _ in 1 2; do
@@ -1152,15 +1159,15 @@ EOF
     check_eq "adds nothing to the agents' notes" notes "$(cat "${beads_home}/AGENTS.md")"
     check_eq "adds bd's hooks for Codex once" "bd codex-hook SessionStart" \
         "$(jq -r '[.hooks.SessionStart[].hooks[].command] | join("|")' "${beads_home}/.codex/hooks.json")"
-    check "installs bd's Beads skill for Codex" test -f "${beads_home}/.agents/skills/beads/SKILL.md"
+    check_eq "installs bd's Beads skill for Codex, OpenCode and Pi in ~/.agents/skills" skill \
+        "$(cat "${beads_home}/.agents/skills/beads/SKILL.md")"
     check "installs the same skill for Claude Code" \
         cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.claude/skills/beads/SKILL.md"
-    check "installs bd's Beads skill for OpenCode" test -f "${beads_home}/.config/opencode/skills/beads/SKILL.md"
-    check "installs the same skill for OpenCode" \
-        cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.config/opencode/skills/beads/SKILL.md"
-    check "installs bd's Beads skill for Pi" test -f "${beads_home}/.pi/agent/skills/beads/SKILL.md"
-    check "installs the same skill for Pi" \
-        cmp -s "${beads_home}/.agents/skills/beads/SKILL.md" "${beads_home}/.pi/agent/skills/beads/SKILL.md"
+    check_not "removes the copy an earlier run gave OpenCode" test -e "${beads_home}/.config/opencode/skills/beads"
+    check_not "removes the copy an earlier run gave Pi, which collided with the shared one" \
+        test -e "${beads_home}/.pi/agent/skills/beads"
+    check "keeps the user's own OpenCode skill" test -f "${beads_home}/.config/opencode/skills/mine/SKILL.md"
+    check "keeps the user's own Pi skill" test -f "${beads_home}/.pi/agent/skills/mine/SKILL.md"
     check_eq "names Claude Code claude in bd" claude "$(jq -r .env.BEADS_ACTOR "${beads_home}/.claude/settings.json")"
     check_eq "names Codex codex in bd, once" 1 "$(grep -cxF 'BEADS_ACTOR = "codex"' "${beads_home}/.codex/config.toml")"
     export BD_LOG="${TMP}/bd_opencode.log"
@@ -1175,8 +1182,9 @@ EOF
     )
     only_opencode_status=$?
     check_eq "installs the Beads skill when only OpenCode and Pi are installed" 0 "$only_opencode_status"
-    check "OpenCode receives the Beads skill without Claude Code or Codex" \
-        test -f "${only_opencode_home}/.config/opencode/skills/beads/SKILL.md"
+    check "OpenCode and Pi receive the Beads skill without Claude Code or Codex" \
+        test -f "${only_opencode_home}/.agents/skills/beads/SKILL.md"
+    check_not "gives Claude Code no skill when it isn't installed" test -e "${only_opencode_home}/.claude/skills"
     unset BD_LOG
 else
     echo "skip jq is not installed"
